@@ -67,6 +67,11 @@ Unterstützt wird jeweils die neueste Version unter [Releases](https://github.co
 - **Workflows starten (ab 0.2):** nur in Repos, die der Benutzer selbst ausgewählt hat, nur bekannte Workflows dieses Repos,
   nur auf dem Standard-Branch (oder einem geprüften Branch-Namen ohne `..`). Jeder Start steht im Änderungsprotokoll. GitHub
   prüft zusätzlich, ob der Token „Actions: Read and write“ hat und ob der Workflow `workflow_dispatch` erlaubt.
+- **GitHub-Meldungen aufs Handy (ab 0.3):** Das eigene Topic bekommt einen langen Zufallsnamen (16 Hex-Zeichen,
+  `secrets.token_hex`). Den Namen im Klartext sieht nur der Besitzer, und nur auf Knopfdruck. Das steht im
+  Änderungsprotokoll. Die Meldungen enthalten Titel, Autor und einen Auszug (höchstens 400 Zeichen) von Issues und
+  Kommentaren, **auch aus privaten Repos**. Wer private Repos meldet, sollte statt ntfy.sh einen eigenen ntfy-Server mit
+  Anmeldung nehmen oder diese Repos stumm schalten.
 - **Browser-Benachrichtigungen** zeigt nur der Browser des angemeldeten Benutzers, aus den Daten, die er ohnehin sieht.
   Es gibt keinen Push-Dienst, nichts verlässt die NAS.
 - **ntfy-Server:** Nur `http://` und `https://`, keine Zugangsdaten in der Adresse, **keine Ziele auf der NAS selbst**

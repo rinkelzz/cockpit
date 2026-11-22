@@ -139,6 +139,15 @@ def test_topic(topic_id: int, user=Depends(current_user), conn: sqlite3.Connecti
     return {"ok": True, "message": "Testnachricht gesendet – sie sollte gleich hier und auf dem Handy erscheinen."}
 
 
+@router.get("/topics/{topic_id}/reveal")
+def reveal_topic(topic_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Topic-Namen im Klartext – nur für den eigenen Benutzer (zum Abonnieren in der ntfy-App)."""
+    row = _own_topic(conn, user["id"], topic_id)
+    topic = secretstore.get(conn, ntfy.topic_secret_keys(topic_id)[0])
+    audit(conn, user["id"], "ntfy_reveal", f"topic:{topic_id}", row["name"])
+    return {"topic": topic, "url": row["server"].rstrip("/") + "/" + topic}
+
+
 @router.post("/topics/{topic_id}/poll")
 def poll_topic(topic_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
     """Jetzt abholen, was ntfy noch zwischengespeichert hat."""

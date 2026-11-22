@@ -253,9 +253,25 @@ def test_prune(chef):
     conn = connect()
     try:
         conn.execute("UPDATE app_settings SET value = '3' WHERE key = 'ntfy_keep'")
+        conn.execute("UPDATE app_settings SET value = '0' WHERE key = 'ntfy_keep_days'")
         for i in range(6):
             ntfy.store_event(conn, t["id"], msg(i))
         assert ntfy.prune(conn) == 3
         assert [r[0] for r in conn.execute("SELECT msg_id FROM ntfy_messages ORDER BY ts")] == ["m3", "m4", "m5"]
+        # nach Alter: Standard 90 Tage
+        import time
+        conn.execute("UPDATE app_settings SET value = '90' WHERE key = 'ntfy_keep_days'")
+        ntfy.store_event(conn, t["id"], msg(100, time=int(time.time()) - 5 * 86400))
+        ntfy.store_event(conn, t["id"], msg(101, time=int(time.time()) - 91 * 86400))
+        conn.execute("UPDATE app_settings SET value = '2000' WHERE key = 'ntfy_keep'")
+        ntfy.prune(conn)
+        assert [r[0] for r in conn.execute("SELECT msg_id FROM ntfy_messages")] == ["m100"]
+    finally:
+        conn.close()
+    assert chef.patch("/api/v1/settings", json={"ntfy_keep_days": 30}).json()["ntfy_keep_days"] == 30
+    assert chef.patch("/api/v1/settings", json={"ntfy_keep_days": -1}).status_code == 422
+    conn = connect()
+    try:
+        pass
     finally:
         conn.close()

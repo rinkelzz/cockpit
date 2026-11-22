@@ -109,9 +109,12 @@ def set_status(conn: sqlite3.Connection, topic_id: int, status: str) -> None:
 
 
 def prune(conn: sqlite3.Connection) -> int:
-    """Pro Topic nur die neuesten n Nachrichten behalten."""
+    """Nachrichten älter als ntfy_keep_days Tage löschen und pro Topic nur die neuesten n behalten."""
     keep = int(get_setting(conn, "ntfy_keep") or 2000)
+    days = int(get_setting(conn, "ntfy_keep_days") or 0)
     n = 0
+    if days > 0:
+        n += conn.execute("DELETE FROM ntfy_messages WHERE ts < ?", (int(time.time()) - days * 86400,)).rowcount
     for (tid,) in conn.execute("SELECT id FROM ntfy_topics").fetchall():
         cur = conn.execute("DELETE FROM ntfy_messages WHERE topic_id = ? AND id NOT IN "
                            "(SELECT id FROM ntfy_messages WHERE topic_id = ? ORDER BY ts DESC, id DESC LIMIT ?)",
@@ -233,7 +236,7 @@ def sync_listeners() -> None:
     conn = connect()
     try:
         rows = conn.execute("SELECT t.* FROM ntfy_topics t JOIN users u ON u.id = t.user_id "
-                            "WHERE t.active = 1 AND u.active = 1").fetchall()
+                            "WHERE t.active = 1 AND t.send_only = 0 AND u.active = 1").fetchall()
         wanted = {}
         for row in rows:
             cfg = topic_config(conn, row)
@@ -292,7 +295,8 @@ def row_out(conn: sqlite3.Connection, row: sqlite3.Row, unread: Optional[int] = 
             "auth_user": row["auth_user"], "active": bool(row["active"]), "status": row["status"], "status_at": row["status_at"],
             "topic_masked": secretstore.masked(topic), "topic_set": bool(topic), "secret_set": bool(secretstore.get(conn, k_secret)),
             "public_server": row["server"].rstrip("/").lower() in ("https://ntfy.sh", "http://ntfy.sh"),
-            "guessable": bool(topic) and guessable(topic), "unread": unread, "total": total}
+            "guessable": bool(topic) and guessable(topic), "unread": unread, "total": total,
+            "send_only": bool(row["send_only"])}
 
 
 def server_url(value: str) -> str:

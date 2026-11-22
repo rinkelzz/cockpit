@@ -11,7 +11,9 @@ einem Ort. Nachrichten bleiben gespeichert, auch wenn der ntfy-Server sie längs
 direkt im Cockpit **kommentieren, schließen und mit Labels versehen**. Jeder Benutzer hat sein **eigenes Cockpit**
 mit eigenen Topics und eigenem GitHub-Token.
 
-> **Stand 0.2:** ntfy-Topics abonnieren (ntfy.sh oder eigener Server, mit oder ohne Anmeldung), GitHub-Issues und
+> **Stand 0.3:** Neu sind **GitHub-Meldungen aufs Handy**: neue Issues, PRs, Kommentare und rote Workflows als ntfy-Push,
+> außerdem eine einstellbare Aufbewahrung.
+> **Seit 0.2:** ntfy-Topics abonnieren (ntfy.sh oder eigener Server, mit oder ohne Anmeldung), GitHub-Issues und
 > **Pull Requests** der ausgewählten Repos mit Kommentieren, Schließen und Labels, **GitHub Actions** mit Status und
 > **Workflow starten per Klick**, **Textbausteine**, **Suche über alles** und **Browser-Benachrichtigungen**.
 > Siehe [Fahrplan](#fahrplan).
@@ -42,8 +44,8 @@ mit eigenen Topics und eigenem GitHub-Token.
 - Das Cockpit hält im Hintergrund eine **dauerhafte Verbindung** zu jedem Topic offen. Neue Nachrichten erscheinen
   nach wenigen Sekunden, auch wenn gerade niemand die App geöffnet hat. Nach einem Neustart holt es alles nach, was
   der Server noch hat.
-- **Bleibt gespeichert:** ntfy.sh hebt Nachrichten nur etwa 12 Stunden auf, im Cockpit bleiben sie (standardmäßig die
-  letzten 2000 pro Topic).
+- **Bleibt gespeichert:** ntfy.sh hebt Nachrichten nur etwa 12 Stunden auf, im Cockpit bleiben sie. Standard sind
+  90 Tage (Verwaltung → Einstellungen → Aufbewahrung), zusätzlich höchstens 2000 pro Topic.
 - Priorität als Farbbalken, Tags, Klick-Links und Anhänge. Filter nach Topic, Priorität und ungelesen, dazu eine Suche.
   Nachrichten lassen sich als gelesen markieren und löschen.
 - **Testnachricht** pro Topic. Eine Warnung erscheint, wenn ein Topic auf einem öffentlichen Server leicht zu erraten ist.
@@ -91,6 +93,24 @@ Issues oder nur PRs. Kommentieren, Schließen und Labels funktionieren wie bei I
   über https oder über den Reverse Proxy, nicht über http im LAN.
 
 ![Textbaustein](docs/screenshots/textbaustein.png)
+
+### GitHub-Meldungen aufs Handy (0.3)
+
+Das Cockpit schickt neue **Issues**, **Pull Requests**, **Kommentare** und **fehlgeschlagene Actions** deiner Repos als
+ntfy-Push. So bekommst du sie aufs Handy, auch wenn das Cockpit gerade nicht offen ist.
+
+- **Eigenes Topic per Knopfdruck:** Unter 🔌 Verbindungen → „GitHub-Meldungen aufs Handy“ → **Eigenes Topic anlegen**.
+  Das Cockpit erzeugt einen langen Zufallsnamen (`cockpit-github-…`), zeigt ihn mit einer Kurzanleitung an, und du
+  abonnierst ihn einmal in der ntfy-App. Dieses Topic ist „nur senden“, das Cockpit abonniert es selbst nicht. Ein
+  vorhandenes Topic geht auch.
+- **Nur von anderen:** Deine eigenen Issues, PRs und Kommentare lösen keinen Push aus (abschaltbar). Rote Workflows
+  kommen immer, auch nach deinen eigenen Pushes.
+- **Pro Repo stumm schaltbar** (🔔/🔕), Ereignisarten einzeln an und aus.
+- **Jedes Ereignis nur einmal.** Kommen mehr als 6 auf einmal, schickt das Cockpit eine Sammelmeldung. Ist ntfy kurz nicht
+  erreichbar, wartet die Meldung und geht beim nächsten Abgleich raus.
+- Die Meldungen kommen mit dem Abgleich (alle 5 Minuten), mit Link direkt zum Issue, Kommentar oder Log.
+
+![GitHub-Meldungen](docs/screenshots/github-meldungen.png)
 
 ### Übersicht
 
@@ -151,7 +171,7 @@ nur Benutzer, Einstellungen, Mail, System (Port, Sicherung, Updates) und das Än
 |---|---|
 | **0.1** ✅ | ntfy-Empfang (Hintergrund-Stream, mehrere Topics, Anmeldung), GitHub-Issues mit Kommentieren/Schließen/Labels, Übersicht, mehrere Benutzer |
 | **0.2** ✅ | Pull Requests, GitHub Actions (Status, fehlgeschlagene Läufe rot), **Workflow per Klick starten**, Textbausteine, Suche über alles, Browser-Benachrichtigungen |
-| 0.3 | Brücke: neue Issues und Kommentare als ntfy-Push aufs Handy (mit Filterregeln pro Repo), Aufbewahrungsfrist einstellbar |
+| **0.3** ✅ | **GitHub-Meldungen aufs Handy** (neue Issues, PRs, Kommentare, rote Workflows als ntfy-Push, pro Repo stumm schaltbar), Aufbewahrungsfrist einstellbar (Standard 90 Tage) |
 | später | Knopf „Mit GitHub anmelden“ (Device Flow) statt Token |
 
 ## Installation auf der Synology
@@ -262,7 +282,9 @@ or without auth) and stores the messages, so they outlive the server's cache. Is
 (your own, organisations, or any public repo) are synced every few minutes via the GitHub REST API, including pull
 requests; you can comment, close/reopen and set labels right from the app. A GitHub Actions view shows the latest run per
 workflow and lets you trigger `workflow_dispatch` workflows (e.g. your release) with one click. Reply snippets, a global
-search and per-device browser notifications are included. Every user gets their own cockpit with their own topics and GitHub
+search and per-device browser notifications are included. Since 0.3 Cockpit can also push new issues, pull requests,
+comments and failed workflow runs to your phone via a dedicated ntfy topic (only events by others, muteable per repo,
+deduplicated, batched, retried if ntfy is unreachable). Every user gets their own cockpit with their own topics and GitHub
 token (fine-grained: *Issues*, *Pull requests*, *Actions* – read and write). Tokens and topic names are treated like passwords and never end up in
 backups. DSM single sign-on, nightly backups, updates via Package Center, audit log. One `noarch` package for Intel/AMD
 and ARM. The UI is in German. MIT licensed.

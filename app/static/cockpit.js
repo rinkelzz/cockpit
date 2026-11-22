@@ -6,7 +6,7 @@ const ck = {
   ov: null,
   msgs: [], mf: { topic: "", unread: false, prio: 1, q: "" }, msgMore: false,
   issues: [], labels: [], f: { state: "open", kind: "all", repo: "", label: "", q: "" }, sel: null, detail: null,
-  snippets: null, actions: null, acTimer: null, editSnippet: null, notif: null,
+  snippets: null, actions: null, acTimer: null, editSnippet: null, notif: null, bridge: null, revealed: {},
   topics: [], account: null, editTopic: null,
   timer: null,
 };
@@ -337,7 +337,8 @@ function renderDetail(labelEdit) {
 
 // ---------- Verbindungen ----------
 async function showQuellen() {
-  [ck.topics, ck.account, ck.snippets] = await Promise.all([api("ntfy/topics"), api("github/account"), api("github/snippets")]);
+  [ck.topics, ck.account, ck.snippets, ck.bridge] = await Promise.all([api("ntfy/topics"), api("github/account"),
+    api("github/snippets"), api("github/bridge")]);
   renderQuellen();
 }
 function topicForm(t) {
@@ -394,16 +395,16 @@ function renderQuellen() {
       ${ck.editTopic === "new" ? topicForm(null) : ""}
       ${t.length ? t.map(x => ck.editTopic === x.id ? topicForm(x) : `
         <div class="trow"><span class="dot" style="background:${esc(x.color)}"></span>
-          <div><b>${esc(x.name)}</b> ${x.active ? "" : '<span class="tag off">pausiert</span>'}
+          <div><b>${esc(x.name)}</b> ${x.send_only ? '<span class="tag ext" title="Wird nicht abonniert – das Cockpit schickt nur hin">📤 nur senden</span>' : x.active ? "" : '<span class="tag off">pausiert</span>'}
             <div class="muted small">${esc(x.server.replace(/^https?:\/\//, ""))}/${esc(x.topic_masked || "–")} · ${x.total} Nachrichten
               ${x.auth !== "none" ? " · 🔑 " + (x.auth === "token" ? "Token" : esc(x.auth_user)) : ""}</div>
-            <div class="small">${x.status === "verbunden" ? '<span class="ok">✓ verbunden</span>' : x.status ? `<span class="err">${esc(x.status)}</span>` : '<span class="muted">verbindet …</span>'}</div>
+            <div class="small">${x.send_only ? '<span class="muted">für GitHub-Meldungen aufs Handy</span>' : x.status === "verbunden" ? '<span class="ok">✓ verbunden</span>' : x.status ? `<span class="err">${esc(x.status)}</span>` : '<span class="muted">verbindet …</span>'}</div>
             ${x.public_server && x.guessable ? '<div class="small"><span class="tag warn">Hinweis</span> Kurzer oder leicht zu erratender Name auf einem öffentlichen Server – wer ihn errät, kann mitlesen und dir Nachrichten schicken. Besser einen langen, zufälligen Namen wählen.</div>' : ""}
           </div>
           <div class="row"><button class="mini" data-ttest="${x.id}" title="Testnachricht senden">Test</button>
-            <button class="mini" data-tpoll="${x.id}" title="Jetzt abholen, was der Server noch hat">Abrufen</button>
+            ${x.send_only ? "" : `<button class="mini" data-tpoll="${x.id}" title="Jetzt abholen, was der Server noch hat">Abrufen</button>`}
             <button class="mini" data-tedit="${x.id}">Bearbeiten</button>
-            <button class="mini" data-tpause="${x.id}">${x.active ? "Pausieren" : "Fortsetzen"}</button>
+            ${x.send_only ? "" : `<button class="mini" data-tpause="${x.id}">${x.active ? "Pausieren" : "Fortsetzen"}</button>`}
             <button class="mini danger" data-tdel="${x.id}" title="Topic und seine Nachrichten im Cockpit entfernen">🗑</button></div>
         </div>`).join("") : (ck.editTopic === "new" ? "" : '<p class="muted">Noch kein Topic. Mit „＋ Topic“ abonnierst du dieselben Nachrichten, die auch aufs Handy kommen.</p>')}
       <div class="err" id="qnErr"></div>
@@ -442,11 +443,12 @@ function renderQuellen() {
       <div class="err" id="qgErr"></div>
     </section>
     </div>
+    ${a.token_set ? '<section class="card" id="bridgeCard"></section>' : ""}
     <div class="two">
     <section class="card" id="snipCard"></section>
     <section class="card" id="notifCard"></section>
     </div>`;
-  renderSnippets(); renderNotifCard();
+  renderSnippets(); renderNotifCard(); renderBridge();
 
   // ntfy
   if ($("tNew")) $("tNew").onclick = () => { ck.editTopic = "new"; renderQuellen(); };
@@ -749,4 +751,79 @@ function renderNotifCard() {
     }
     pop("Cockpit", "So sehen Benachrichtigungen aus.", "start");
   };
+}
+
+
+// ---------- GitHub-Meldungen aufs Handy (Brücke) ----------
+function copyText(t, el) {
+  try { navigator.clipboard.writeText(t); okMsg(el, "Kopiert."); } catch (e) { /* egal */ }
+}
+function renderBridge() {
+  const box = $("bridgeCard"); if (!box || !ck.bridge) return;
+  const b = ck.bridge, repos = (ck.account.repos || []).filter(r => r.selected);
+  const shown = b.topic && ck.revealed[b.topic.id];
+  const howto = (name, server) => `<ol class="small" style="padding-left:20px;margin:6px 0">
+      <li>ntfy-App auf dem Handy öffnen → <b>＋</b> (Topic abonnieren).</li>
+      <li>Topic-Name eintragen: <code>${esc(name)}</code> <button class="mini" data-copy="${esc(name)}">Kopieren</button>
+        ${server.replace(/\/$/, "") !== "https://ntfy.sh" ? `<br>„Anderen Server verwenden“: <code>${esc(server)}</code>` : ""}</li>
+      <li><b>Subscribe</b> – fertig. Mit „Test“ prüfen.</li></ol>`;
+  box.innerHTML = `<div class="ctitle"><h2>📲 GitHub-Meldungen aufs Handy</h2>
+      ${b.topic ? `<label class="inline"><input type="checkbox" id="brOn" ${b.enabled ? "checked" : ""}> eingeschaltet</label>` : ""}</div>
+    <p class="muted small" style="margin-top:0">Das Cockpit schickt neue Issues, PRs, Kommentare und rote Workflows deiner Repos als ntfy-Push –
+      beim Abgleich alle paar Minuten, jedes Ereignis nur einmal. Mehr als ${6} auf einmal kommen als eine Sammelmeldung.</p>
+    ${!b.topic ? `<div class="hint">
+        <p style="margin-top:0"><b>Am besten mit einem eigenen Topic</b> – dann kannst du die GitHub-Meldungen auf dem Handy getrennt stumm schalten.</p>
+        <div class="row"><button class="primary" id="brNew">Eigenes Topic anlegen</button>
+          ${b.topics.length ? `<span class="muted small">oder vorhandenes:</span>
+            <select id="brPick"><option value="">– wählen –</option>${b.topics.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select>` : ""}</div>
+      </div>` : `
+      <div class="row"><span>Ziel: <b>${esc(b.topic.name)}</b> <span class="muted small mono">${esc(b.topic.server.replace(/^https?:\/\//, ""))}/${esc(shown || b.topic.topic_masked)}</span></span>
+        ${shown ? "" : '<button class="mini" id="brReveal" title="Topic-Namen anzeigen, um ihn in der ntfy-App zu abonnieren">Name anzeigen</button>'}
+        <button class="mini" id="brTest">Test</button>
+        <select id="brPick" title="anderes Ziel-Topic">${b.topics.map(t => `<option value="${t.id}" ${t.id === b.topic.id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></div>
+      ${shown && b.topic.send_only ? howto(shown, b.topic.server) : ""}
+      <div class="row" style="margin-top:10px">
+        <label class="inline"><input type="checkbox" data-ev="ev_issues" ${b.ev_issues ? "checked" : ""}> neue Issues</label>
+        <label class="inline"><input type="checkbox" data-ev="ev_prs" ${b.ev_prs ? "checked" : ""}> neue PRs</label>
+        <label class="inline"><input type="checkbox" data-ev="ev_comments" ${b.ev_comments ? "checked" : ""}> neue Kommentare</label>
+        <label class="inline"><input type="checkbox" data-ev="ev_runs" ${b.ev_runs ? "checked" : ""}> fehlgeschlagene Actions</label>
+      </div>
+      <label class="inline" style="margin-top:6px"><input type="checkbox" data-ev="include_own" ${b.include_own ? "checked" : ""}>
+        auch meine eigenen Issues, PRs und Kommentare <span class="muted small">(rote Workflows kommen immer)</span></label>
+      ${repos.length ? `<h3 style="margin:12px 0 6px">Repos</h3><div class="chips">${repos.map(r =>
+        `<button class="chip ${r.push ? "on" : ""}" data-rpush="${r.id}" title="${r.push ? "Meldungen an – klicken zum Stummschalten" : "stumm – klicken zum Einschalten"}">${r.push ? "🔔" : "🔕"} ${esc(r.full_name.split("/")[1] || r.full_name)}</button>`).join("")}</div>` : ""}
+      <p class="small" style="margin-bottom:0">${b.last_sent ? `Zuletzt gesendet ${ago(b.last_sent)} · insgesamt ${b.sent_count}` : '<span class="muted">Noch nichts gesendet – Meldungen kommen bei neuen Ereignissen.</span>'}
+        ${b.pending ? ` · <span class="tag warn">${b.pending} warten auf Zustellung</span>` : ""}</p>
+      ${b.last_error ? `<p class="err small">${esc(b.last_error)}</p>` : ""}`}
+    <div class="err" id="brErr"></div>`;
+  const put = async (body) => {
+    $("brErr").textContent = "";
+    try { ck.bridge = await api("github/bridge", { method: "PUT", body }); renderBridge(); }
+    catch (e) { $("brErr").textContent = e.message; }
+  };
+  if ($("brNew")) $("brNew").onclick = async () => {
+    try {
+      const r = await api("github/bridge/topic", { method: "POST", body: {} });
+      ck.revealed[r.topic.id] = r.new_topic; ck.bridge = r;
+      ck.topics = await api("ntfy/topics"); renderQuellen();
+    } catch (e) { $("brErr").textContent = e.message; }
+  };
+  if ($("brPick")) $("brPick").onchange = () => { if ($("brPick").value) put({ topic_id: Number($("brPick").value), enabled: true }); };
+  if ($("brOn")) $("brOn").onchange = () => put({ enabled: $("brOn").checked });
+  $$("#bridgeCard [data-ev]").forEach(c => c.onchange = () => put({ [c.dataset.ev]: c.checked }));
+  if ($("brReveal")) $("brReveal").onclick = async () => {
+    try { const r = await api(`ntfy/topics/${b.topic.id}/reveal`); ck.revealed[b.topic.id] = r.topic; renderBridge(); }
+    catch (e) { $("brErr").textContent = e.message; }
+  };
+  if ($("brTest")) $("brTest").onclick = async () => {
+    $("brErr").textContent = "";
+    try { const r = await api("github/bridge/test", { method: "POST" }); okMsg($("brErr"), r.message); }
+    catch (e) { $("brErr").textContent = e.message; }
+  };
+  $$("#bridgeCard [data-copy]").forEach(x => x.onclick = () => copyText(x.dataset.copy, $("brErr")));
+  $$("#bridgeCard [data-rpush]").forEach(x => x.onclick = async () => {
+    const r = repos.find(y => y.id === Number(x.dataset.rpush));
+    try { ck.account.repos = await api(`github/repos/${r.id}/push`, { method: "PUT", body: { push: !r.push } }); renderBridge(); }
+    catch (e) { $("brErr").textContent = e.message; }
+  });
 }

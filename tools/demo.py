@@ -97,5 +97,13 @@ for repo in repos[:5]:
 for title, body in [("Danke + nächste Version", "Danke {autor} für den Hinweis! Ist in der nächsten Version drin – ich melde mich hier, sobald das Update im Paket-Zentrum ist."),
                     ("Bitte Protokoll schicken", "Hallo {autor}, kannst du mir das Protokoll schicken? Paket-Zentrum → Cockpit → Protokoll. Danke!")]:
     c.execute("INSERT INTO snippets(user_id, title, body, created_at) VALUES (?, ?, ?, ?)", (uid, title, body, to_utc_str(now_utc())))
+# 0.3: GitHub-Meldungen aufs Handy
+c.execute("INSERT INTO ntfy_topics(user_id, server, name, color, send_only, created_at) VALUES (?, 'https://ntfy.sh', 'GitHub-Meldungen', '#8250df', 1, ?)",
+          (uid, to_utc_str(now_utc())))
+gtid = c.execute("SELECT max(id) FROM ntfy_topics").fetchone()[0]
+secretstore.put(c, f"ntfy_topic:{gtid}", "cockpit-github-0beispiel0demo0")
+c.execute("INSERT INTO gh_bridge(user_id, enabled, topic_id, last_sent, sent_count) VALUES (?, 1, ?, ?, 17)",
+          (uid, gtid, to_utc_str(now_utc() - timedelta(minutes=42))))
+c.execute("UPDATE gh_repos SET push = 0 WHERE full_name = 'rinkelzz/foto-globus'")
 c.close()
 print("Demo-Daten angelegt: tim / demo-passwort")

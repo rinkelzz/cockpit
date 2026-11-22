@@ -44,6 +44,24 @@ class DispatchIn(BaseModel):
     ref: str = Field("", max_length=100, description="Branch, leer = Standard-Branch des Repos")
 
 
+class BridgeIn(BaseModel):
+    enabled: Optional[bool] = None
+    topic_id: Optional[int] = None
+    ev_issues: Optional[bool] = None
+    ev_comments: Optional[bool] = None
+    ev_prs: Optional[bool] = None
+    ev_runs: Optional[bool] = None
+    include_own: Optional[bool] = None
+
+
+class BridgeTopicIn(BaseModel):
+    server: str = Field("https://ntfy.sh", max_length=300)
+
+
+class PushIn(BaseModel):
+    push: bool
+
+
 class SnippetIn(BaseModel):
     title: str = Field(..., min_length=1, max_length=80)
     body: str = Field(..., min_length=1, max_length=10000)
@@ -66,7 +84,7 @@ def _repos(conn: sqlite3.Connection, user_id: int) -> list:
         "FROM gh_repos r WHERE r.user_id = ? ORDER BY r.selected DESC, r.full_name COLLATE NOCASE", (user_id,)).fetchall()
     return [{"id": r["id"], "full_name": r["full_name"], "selected": bool(r["selected"]), "manual": bool(r["manual"]),
              "private": bool(r["private"]), "can_push": bool(r["can_push"]), "synced_at": r["synced_at"], "error": r["error"],
-             "actions_error": r["actions_error"], "open": r["open_count"]} for r in rows]
+             "actions_error": r["actions_error"], "push": bool(r["push"]), "open": r["open_count"]} for r in rows]
 
 
 @router.get("/account")
@@ -400,3 +418,54 @@ def search(q: str = Query(..., min_length=2, max_length=100), user=Depends(curre
     return {"messages": [{"id": m["id"], "title": m["title"] or m["message"][:120], "text": m["message"][:200], "ts": m["ts"],
                           "topic_id": m["topic_id"], "topic": m["topic_name"], "color": m["topic_color"]} for m in msgs],
             "issues": [github.issue_out(r) for r in iss]}
+
+
+# --- Brücke GitHub → ntfy ---------------------------------------------------------
+
+@router.get("/bridge")
+def get_bridge(user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    from .. import bridge
+    return bridge.out(conn, user["id"])
+
+
+@router.put("/bridge")
+def put_bridge(data: BridgeIn, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    from .. import bridge
+    changes = data.model_dump(exclude_unset=True)
+    if "topic_id" in changes and changes["topic_id"] is not None:
+        if not conn.execute("SELECT 1 FROM ntfy_topics WHERE id = ? AND user_id = ?", (changes["topic_id"], user["id"])).fetchone():
+            raise HTTPException(404, "Topic nicht gefunden")
+    bridge.save(conn, user["id"], **{k: v for k, v in changes.items() if v is not None or k == "topic_id"})
+    audit(conn, user["id"], "bridge_updated", "", ", ".join(f"{k}={v}" for k, v in changes.items()))
+    return bridge.out(conn, user["id"])
+
+
+@router.post("/bridge/topic", status_code=201)
+def bridge_topic(data: BridgeTopicIn, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Neues Topic nur für die GitHub-Meldungen. Der Name kommt hier einmal im Klartext zurück (zum Abonnieren)."""
+    from .. import bridge
+    try:
+        r = bridge.new_topic(conn, user["id"], data.server)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    audit(conn, user["id"], "ntfy_topic_created", f"topic:{r['topic_id']}", "GitHub-Meldungen (nur senden)")
+    return {**bridge.out(conn, user["id"]), "new_topic": r["topic"], "new_url": r["url"]}
+
+
+@router.post("/bridge/test")
+def bridge_test(user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    from .. import bridge
+    from ..webclient import WebError
+    try:
+        bridge.send_test(conn, user["id"])
+    except WebError as e:
+        raise HTTPException(502, f"Senden fehlgeschlagen: {e}")
+    return {"ok": True, "message": "Testmeldung gesendet – sie sollte gleich auf dem Handy erscheinen."}
+
+
+@router.put("/repos/{repo_id}/push")
+def repo_push(repo_id: int, data: PushIn, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    if not conn.execute("UPDATE gh_repos SET push = ? WHERE id = ? AND user_id = ?",
+                        (1 if data.push else 0, repo_id, user["id"])).rowcount:
+        raise HTTPException(404, "Repo nicht gefunden")
+    return _repos(conn, user["id"])

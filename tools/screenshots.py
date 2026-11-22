@@ -36,6 +36,8 @@ with sync_playwright() as pw:
     pg.keyboard.press("Escape")
     pg.click('#tabs [data-tab="quellen"]'); pg.wait_for_selector("#quellenMain .trow"); pg.wait_for_timeout(300)
     pg.screenshot(path=str(OUT / "verbindungen.png"))
+    pg.click("#brReveal"); pg.wait_for_timeout(300)
+    pg.locator("#bridgeCard").screenshot(path=str(OUT / "github-meldungen.png"))
     pg.click("#tNew"); pg.wait_for_timeout(200)
     pg.screenshot(path=str(OUT / "topic-neu.png"))
     m = b.new_page(viewport={"width": 390, "height": 844}, device_scale_factor=2)

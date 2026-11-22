@@ -39,6 +39,7 @@ class FakeGitHub:
                                                   issue(46, "Ein Pull Request", pr=True)]}
         self.fail = None
         self.actions_forbidden = False
+        self.comments = []
         self.workflows = {"workflows": [{"id": 11, "name": "Tests", "path": ".github/workflows/ci.yml", "state": "active"},
                                         {"id": 12, "name": "Release", "path": ".github/workflows/release.yml", "state": "active"}]}
         self.runs = {"workflow_runs": [
@@ -84,6 +85,8 @@ class FakeGitHub:
                 return 200, {}, {"full_name": "fremd/projekt", "private": False, "has_issues": True,
                                  "permissions": {"push": False, "pull": True}}
             raise WebError("HTTP 404: Not Found", 404)
+        if rest == "/issues/comments" and method == "GET":
+            return 200, {}, [c for c in self.comments if c["_repo"] == full]
         if rest == "/issues" and method == "GET":
             return 200, {}, list(self.issues.get(full, []))
         m2 = re.match(r"^/issues/(\d+)(/comments|/labels)?$", rest)

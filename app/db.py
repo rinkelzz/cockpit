@@ -205,10 +205,43 @@ CREATE INDEX IF NOT EXISTS idx_snippets_user ON snippets(user_id)
 """)
 
 
+def _m4_bruecke(conn: sqlite3.Connection) -> None:
+    """Version 0.3: GitHub-Ereignisse als ntfy-Push (Brücke), Push pro Repo abschaltbar, Topics „nur senden“."""
+    _run(conn, """
+-- send_only = 1: nicht abonnieren, nur hinschicken; push = Ereignisse dieses Repos als Push
+ALTER TABLE ntfy_topics ADD COLUMN send_only INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE gh_repos ADD COLUMN push INTEGER NOT NULL DEFAULT 1;
+
+CREATE TABLE IF NOT EXISTS gh_bridge (
+    user_id       INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    enabled       INTEGER NOT NULL DEFAULT 0,
+    topic_id      INTEGER REFERENCES ntfy_topics(id) ON DELETE SET NULL,
+    ev_issues     INTEGER NOT NULL DEFAULT 1,
+    ev_comments   INTEGER NOT NULL DEFAULT 1,
+    ev_prs        INTEGER NOT NULL DEFAULT 1,
+    ev_runs       INTEGER NOT NULL DEFAULT 1,
+    include_own   INTEGER NOT NULL DEFAULT 0,
+    last_sent     TEXT,
+    last_error    TEXT NOT NULL DEFAULT '',
+    sent_count    INTEGER NOT NULL DEFAULT 0,
+    pending       TEXT NOT NULL DEFAULT '[]'      -- noch nicht zugestellte Ereignisse (ntfy war nicht erreichbar)
+);
+
+-- schon gemeldete Ereignisse (nie doppelt), z. B. i:<repo_id>:<nummer>, c:<kommentar-id>, r:<lauf-id>
+CREATE TABLE IF NOT EXISTS bridge_sent (
+    user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key      TEXT NOT NULL,
+    sent_at  TEXT NOT NULL,
+    PRIMARY KEY (user_id, key)
+)
+""")
+
+
 MIGRATIONS: Dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _m1_basis,
     2: _m2_cockpit,
     3: _m3_actions,
+    4: _m4_bruecke,
 }
 SCHEMA_VERSION = max(MIGRATIONS)
 
@@ -240,6 +273,8 @@ DEFAULT_SETTINGS = {
     "gh_sync_minutes": "5",
     # ntfy: so viele Nachrichten pro Topic behalten (ältere werden gelöscht)
     "ntfy_keep": "2000",
+    # ntfy: Nachrichten nach so vielen Tagen löschen (0 = nie)
+    "ntfy_keep_days": "90",
     # Eigener Reverse Proxy im LAN (z. B. Nginx Proxy Manager), dem X-Forwarded-For geglaubt wird
     "trusted_proxies": "",
     # Weboberfläche über unverschlüsseltes http aus dem Netz (nicht DSM-Fenster, nicht https): standardmäßig gesperrt.

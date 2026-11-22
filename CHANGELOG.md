@@ -2,6 +2,21 @@
 
 Alle nennenswerten Änderungen an diesem Projekt. Versionen nach [Semantic Versioning](https://semver.org/lang/de/).
 
+## [0.3.0] – 2026-11-23
+
+### Neu
+- **GitHub-Meldungen aufs Handy:** neue Issues, Pull Requests, Kommentare und fehlgeschlagene Actions als ntfy-Push.
+  - „Eigenes Topic anlegen“ erzeugt ein Topic `cockpit-github-…` mit langem Zufallsnamen (nur senden, das Cockpit
+    abonniert es nicht) und zeigt eine Kurzanleitung zum Abonnieren in der ntfy-App. Ein vorhandenes Topic geht auch.
+  - Eigene Issues, PRs und Kommentare lösen keinen Push aus (abschaltbar). Rote Workflows kommen immer.
+  - Ereignisarten einzeln schaltbar, jedes Repo stumm schaltbar (🔔/🔕).
+  - Jedes Ereignis nur einmal. Mehr als 6 auf einmal kommen als Sammelmeldung. Ist ntfy nicht erreichbar, wartet die
+    Meldung und geht beim nächsten Abgleich raus.
+  - Senden per JSON, damit Umlaute und Emojis in Titeln funktionieren. Mit Link zum Issue, Kommentar oder Log.
+- **Aufbewahrung:** ntfy-Nachrichten werden nach einer einstellbaren Zahl von Tagen gelöscht (Standard 90,
+  0 = nie, Verwaltung → Einstellungen), zusätzlich wie bisher höchstens 2000 pro Topic.
+- Topic-Namen lassen sich für den eigenen Benutzer im Klartext anzeigen (mit Eintrag im Änderungsprotokoll).
+
 ## [0.2.0] – 2026-11-23
 
 ### Neu
@@ -50,5 +65,6 @@ Erste Version.
   und gehen nie zurück an die Oberfläche (nur verdeckte Vorschau). ntfy-Server ohne Ziele auf der NAS selbst und ohne
   Weiterleitungen. Inhalte aus ntfy und GitHub werden nur als Text angezeigt.
 
+[0.3.0]: https://github.com/rinkelzz/cockpit/releases/tag/v0.3.0
 [0.2.0]: https://github.com/rinkelzz/cockpit/releases/tag/v0.2.0
 [0.1.0]: https://github.com/rinkelzz/cockpit/releases/tag/v0.1.0

@@ -252,6 +252,7 @@ function fillSettings() {
   $("smtpFrom").value = s.smtp_from || ""; $("smtpFromName").value = s.smtp_from_name || "";
   if (!$("mailTestTo").value) $("mailTestTo").value = state.me.email || "";
   $("portVal").value = s.port;
+  $("setKeepDays").value = s.ntfy_keep_days;
   applyBranding(state.branding);
 }
 
@@ -268,7 +269,8 @@ async function saveSettings() {
     state.settings = await api("settings", { method: "PATCH", body: {
       theme_default: $("setTheme").value, public_url: $("setUrl").value.trim(),
       dsm_login: $("setDsmLogin").checked, dsm_auto_create: $("setDsmCreate").checked, dsm_admins: $("setDsmAdmins").checked,
-      dsm_url: $("setDsmUrl").value || null, dsm_sso: $("setDsmSso").checked, http_access: $("setHttp").checked } });
+      dsm_url: $("setDsmUrl").value || null, dsm_sso: $("setDsmSso").checked, http_access: $("setHttp").checked,
+      ntfy_keep_days: Number($("setKeepDays").value || 0) } });
     state.me = await api("me");
     if (window.orgTheme) orgTheme(state.me.theme_effective);
     applyMode(); fillSettings();

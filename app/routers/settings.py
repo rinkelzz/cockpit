@@ -38,6 +38,7 @@ class SettingsIn(BaseModel):
     smtp_password: Optional[str] = Field(None, max_length=200, description="leer lassen = unverändert")
     smtp_from: Optional[str] = Field(None, max_length=200)
     smtp_from_name: Optional[str] = Field(None, max_length=100)
+    ntfy_keep_days: Optional[int] = Field(None, ge=0, le=3650, description="ntfy-Nachrichten nach so vielen Tagen löschen, 0 = nie")
 
 
 ADMIN_ONLY = ("smtp_", "dsm_url", "dsm_secret_mode", "public_url_env")
@@ -80,6 +81,7 @@ def settings_out(conn) -> dict:
         "smtp_password_set": bool(get_setting(conn, "smtp_password")),
         "smtp_from": get_setting(conn, "smtp_from"),
         "smtp_from_name": get_setting(conn, "smtp_from_name"),
+        "ntfy_keep_days": int(get_setting(conn, "ntfy_keep_days") or 0),
     }
 
 
@@ -139,6 +141,8 @@ def update_settings(data: SettingsIn, admin=Depends(admin_user), conn: sqlite3.C
         if data.smtp_security not in ("starttls", "ssl", "none"):
             raise HTTPException(400, "Verschlüsselung muss starttls, ssl oder none sein")
         set_setting(conn, "smtp_security", data.smtp_security)
+    if changes.get("ntfy_keep_days") is not None:
+        set_setting(conn, "ntfy_keep_days", str(data.ntfy_keep_days))
     if data.smtp_password:  # leer = unverändert
         set_setting(conn, "smtp_password", data.smtp_password)
     if "public_url" in changes:
@@ -246,6 +250,8 @@ AUDIT_ACTIONS = {
     "gh_reopened": ("github", "Issue wieder geöffnet"),
     "gh_labels": ("github", "Labels geändert"),
     "gh_dispatch": ("github", "Workflow gestartet"),
+    "bridge_updated": ("github", "GitHub-Meldungen geändert"),
+    "ntfy_reveal": ("ntfy", "Topic-Name angezeigt"),
     "login": ("anmeldung", "Anmeldung"),
     "password_changed": ("anmeldung", "Passwort geändert"),
     "profile_updated": ("benutzer", "Eigenes Profil geändert"),

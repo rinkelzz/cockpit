@@ -193,8 +193,11 @@ def store_issue(conn: sqlite3.Connection, repo_id: int, i: Dict) -> None:
          is_pr, 1 if is_pr and i.get("draft") else 0))
 
 
-def sync_repo(conn: sqlite3.Connection, repo: sqlite3.Row, token: str) -> int:
-    """Issues eines Repos abgleichen. Liefert die Anzahl geänderter Issues."""
+def sync_repo(conn: sqlite3.Connection, repo: sqlite3.Row, token: str, events: Optional[List[Dict]] = None) -> int:
+    """Issues eines Repos abgleichen. Liefert die Anzahl geänderter Issues.
+
+    Mit events (Liste) werden neue Issues, PRs und Kommentare für die Brücke gesammelt – nur bei einem
+    Abgleich nach einem früheren (beim allerersten wäre sonst alles „neu“)."""
     started = now_utc()
     if repo["synced_at"]:
         since = repo["synced_at"]  # schon mit 2 Minuten Überlappung gespeichert (siehe unten)
@@ -206,13 +209,44 @@ def sync_repo(conn: sqlite3.Connection, repo: sqlite3.Row, token: str) -> int:
     except GitHubError as e:
         conn.execute("UPDATE gh_repos SET error = ? WHERE id = ?", (str(e)[:300], repo["id"]))
         raise
+    collect = events is not None and bool(repo["synced_at"])
     n = 0
     for i in issues:
+        if collect and not conn.execute("SELECT 1 FROM gh_issues WHERE repo_id = ? AND number = ?",
+                                        (repo["id"], int(i["number"]))).fetchone() \
+                and (_ts(i.get("created_at")) or "") >= repo["synced_at"]:
+            events.append({"kind": "pr" if i.get("pull_request") else "issue", "key": f"i:{repo['id']}:{int(i['number'])}",
+                           "repo": repo["full_name"], "number": int(i["number"]), "title": str(i.get("title") or ""),
+                           "author": str((i.get("user") or {}).get("login") or ""), "url": str(i.get("html_url") or "")})
         store_issue(conn, repo["id"], i)
         n += 1
+    if collect:
+        _collect_comments(conn, repo, token, events)
     conn.execute("UPDATE gh_repos SET synced_at = ?, error = '' WHERE id = ?",
                  (to_utc_str(started - timedelta(minutes=2)), repo["id"]))
     return n
+
+
+def _collect_comments(conn: sqlite3.Connection, repo: sqlite3.Row, token: str, events: List[Dict]) -> None:
+    """Neue Kommentare (an Issues und PRs) seit dem letzten Abgleich – eine Abfrage pro Repo."""
+    path = (f"/repos/{repo['full_name']}/issues/comments?per_page=100&sort=created&direction=asc&since="
+            + urllib.parse.quote(repo["synced_at"]))
+    try:
+        comments = _paged(token, path)
+    except GitHubError:
+        return  # Kommentare sind Zusatz – der Abgleich der Issues soll daran nicht scheitern
+    for c in comments:
+        if (_ts(c.get("created_at")) or "") < repo["synced_at"]:
+            continue  # nur geändert, nicht neu
+        m = re.search(r"/issues/(\d+)$", str(c.get("issue_url") or ""))
+        if not m:
+            continue
+        num = int(m.group(1))
+        row = conn.execute("SELECT title, is_pr FROM gh_issues WHERE repo_id = ? AND number = ?", (repo["id"], num)).fetchone()
+        events.append({"kind": "comment", "key": f"c:{int(c.get('id') or 0)}", "repo": repo["full_name"], "number": num,
+                       "title": row["title"] if row else "", "is_pr": bool(row and row["is_pr"]),
+                       "author": str((c.get("user") or {}).get("login") or ""), "body": str(c.get("body") or ""),
+                       "url": str(c.get("html_url") or "")})
 
 
 def sync_user(conn: sqlite3.Connection, user_id: int) -> Dict:
@@ -220,9 +254,12 @@ def sync_user(conn: sqlite3.Connection, user_id: int) -> Dict:
     if not token:
         return {"repos": 0, "changed": 0, "errors": []}
     res = {"repos": 0, "changed": 0, "errors": []}
+    from . import bridge
+    events: Optional[List[Dict]] = [] if bridge.active(conn, user_id) else None
     for repo in conn.execute("SELECT * FROM gh_repos WHERE user_id = ? AND selected = 1", (user_id,)).fetchall():
+        ev = events if events is not None and repo["push"] else None
         try:
-            res["changed"] += sync_repo(conn, repo, token)
+            res["changed"] += sync_repo(conn, repo, token, ev)
             res["repos"] += 1
         except GitHubError as e:
             res["errors"].append(f"{repo['full_name']}: {e}")
@@ -230,13 +267,15 @@ def sync_user(conn: sqlite3.Connection, user_id: int) -> Dict:
                 break
             continue
         try:
-            sync_actions(conn, repo, token)
+            sync_actions(conn, repo, token, ev)
         except GitHubError as e:
             if "Abfragelimit" in str(e):
                 res["errors"].append(f"{repo['full_name']}: {e}")
                 break
     conn.execute("UPDATE gh_accounts SET last_sync = ?, last_error = ? WHERE user_id = ?",
                  (now_utc_str(), "; ".join(res["errors"])[:500], user_id))
+    if events or (events is not None and bridge.has_pending(conn, user_id)):
+        res["pushed"] = bridge.deliver(conn, user_id, events)
     return res
 
 
@@ -256,10 +295,13 @@ def sync_due(conn: sqlite3.Connection) -> List[Dict]:
 RUNS_KEEP = 50   # pro Repo so viele Läufe behalten
 
 
-def sync_actions(conn: sqlite3.Connection, repo: sqlite3.Row, token: str) -> None:
+def sync_actions(conn: sqlite3.Connection, repo: sqlite3.Row, token: str, events: Optional[List[Dict]] = None) -> None:
     """Workflows und die letzten Läufe eines Repos holen. Fehlende Rechte sind kein Fehler fürs Ganze –
-    sie stehen dann beim Repo (actions_error) und die Issues laufen weiter."""
+    sie stehen dann beim Repo (actions_error) und die Issues laufen weiter.
+    Mit events werden Läufe gesammelt, die seit dem letzten Abgleich fehlgeschlagen sind."""
     full, rid = repo["full_name"], repo["id"]
+    before = {r["run_id"]: (r["status"], r["conclusion"])
+              for r in conn.execute("SELECT run_id, status, conclusion FROM gh_runs WHERE repo_id = ?", (rid,)).fetchall()}
     try:
         _st, _h, wf = call(token, "GET", f"/repos/{full}/actions/workflows?per_page=100")
         _st, _h, runs = call(token, "GET", f"/repos/{full}/actions/runs?per_page=30")
@@ -277,6 +319,13 @@ def sync_actions(conn: sqlite3.Connection, repo: sqlite3.Row, token: str) -> Non
                      (rid, int(w["id"]), str(w.get("name") or w.get("path") or "")[:200], str(w.get("path") or "")[:300],
                       str(w.get("state") or "")[:40]))
     for r in (runs or {}).get("workflow_runs") or []:
+        if events is not None and before and r.get("status") == "completed" \
+                and r.get("conclusion") in ("failure", "timed_out", "startup_failure") \
+                and before.get(int(r["id"])) != ("completed", r.get("conclusion")):
+            events.append({"kind": "run", "key": f"r:{int(r['id'])}", "repo": full, "number": int(r.get("run_number") or 0),
+                           "title": str(r.get("name") or ""), "branch": str(r.get("head_branch") or ""),
+                           "author": str((r.get("actor") or {}).get("login") or ""), "url": str(r.get("html_url") or ""),
+                           "conclusion": str(r.get("conclusion") or "")})
         conn.execute(
             "INSERT OR REPLACE INTO gh_runs(repo_id, run_id, workflow_id, name, run_number, branch, event, status, conclusion, "
             "actor, html_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

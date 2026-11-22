@@ -123,6 +123,10 @@
             <option value="https://127.0.0.1:5001">https://127.0.0.1:5001 (DSM über https)</option></select></label>
           <p class="muted small">Nur die DSM-Anmeldung auf der NAS selbst – die Passwörter verlassen die NAS nie und gehen an keinen anderen Dienst.</p>
         </fieldset>
+        <fieldset><legend>Aufbewahrung</legend>
+          <label>ntfy-Nachrichten löschen nach (Tagen, 0 = nie) <input id="setKeepDays" type="number" min="0" max="3650" class="w120"></label>
+          <p class="muted small" style="margin:0">Gilt für alle Benutzer. Ältere Nachrichten löscht das Cockpit nachts, zusätzlich höchstens 2000 pro Topic.</p>
+        </fieldset>
         <fieldset><legend>Zugriff</legend>
           <label class="inline"><input type="checkbox" id="setHttp"> Unverschlüsselter Zugriff (http) aus dem Netz erlauben</label>
           <p class="muted small" style="margin-top:2px">Aus: Die Weboberfläche gibt es nur im DSM-Fenster und über https (Reverse Proxy). Über http könnten

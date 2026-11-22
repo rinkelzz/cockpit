@@ -31,6 +31,8 @@ def run_once() -> None:
         conn = connect()
         try:
             ntfy.prune(conn)
+            from . import bridge
+            bridge.prune(conn)
         finally:
             conn.close()
     except Exception as e:  # noqa: BLE001
