@@ -245,6 +245,7 @@ AUDIT_ACTIONS = {
     "gh_closed": ("github", "Issue geschlossen"),
     "gh_reopened": ("github", "Issue wieder geöffnet"),
     "gh_labels": ("github", "Labels geändert"),
+    "gh_dispatch": ("github", "Workflow gestartet"),
     "login": ("anmeldung", "Anmeldung"),
     "password_changed": ("anmeldung", "Passwort geändert"),
     "profile_updated": ("benutzer", "Eigenes Profil geändert"),

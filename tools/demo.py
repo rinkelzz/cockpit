@@ -70,5 +70,32 @@ for repo, n, title, labels, author, com, hrs, seen, body in issues:
               (rid[repo], n, title, "open", json.dumps([L[x] for x in labels]), author, com, body,
                f"https://github.com/{repo}/issues/{n}", to_utc_str(now_utc() - timedelta(hours=hrs + 30)), upd,
                upd if seen else None))
+# 0.2: Pull Requests, Actions, Textbausteine
+for repo, n, title, draft, hrs in [("rinkelzz/zeiterfassung", 49, "Bereitschaft als eigene Buchungsart", 0, 1),
+                                   ("rinkelzz/it-doku", 13, "Agent: Unterstützung für macOS 15", 1, 30)]:
+    upd = to_utc_str(now_utc() - timedelta(hours=hrs))
+    c.execute("INSERT INTO gh_issues(repo_id, number, title, state, labels, author, comments, body, html_url, created_at, updated_at, "
+              "seen_at, is_pr, draft) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?)",
+              (rid[repo], n, title, "open", "[]", "rinkelzz", 0, "", f"https://github.com/{repo}/pull/{n}", upd, upd, upd, draft))
+c.execute("UPDATE gh_repos SET default_branch = 'main'")
+run_no = 40
+for repo in repos[:5]:
+    c.execute("INSERT INTO gh_workflows(repo_id, workflow_id, name, path, state) VALUES (?, ?, 'Tests', '.github/workflows/ci.yml', 'active')",
+              (rid[repo], rid[repo] * 10 + 1))
+    c.execute("INSERT INTO gh_workflows(repo_id, workflow_id, name, path, state) VALUES (?, ?, 'Release', '.github/workflows/release.yml', 'active')",
+              (rid[repo], rid[repo] * 10 + 2))
+    for k, (wf, status, concl, hrs) in enumerate([(1, "completed", "failure" if repo.endswith("zeitmanagement") else "success", 3),
+                                                   (2, "completed", "success", 26),
+                                                   (1, "in_progress" if repo.endswith("zeiterfassung") else "completed", "" if repo.endswith("zeiterfassung") else "success", 0.05 if repo.endswith("zeiterfassung") else 30)]):
+        run_no += 1
+        t = to_utc_str(now_utc() - timedelta(hours=hrs))
+        c.execute("INSERT INTO gh_runs(repo_id, run_id, workflow_id, name, run_number, branch, event, status, conclusion, actor, html_url, "
+                  "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (rid[repo], 5000 + run_no, rid[repo] * 10 + wf, "Tests" if wf == 1 else "Release", run_no, "main",
+                   "push" if wf == 1 else "workflow_dispatch", status, concl, "rinkelzz",
+                   f"https://github.com/{repo}/actions/runs/{5000 + run_no}", t, t))
+for title, body in [("Danke + nächste Version", "Danke {autor} für den Hinweis! Ist in der nächsten Version drin – ich melde mich hier, sobald das Update im Paket-Zentrum ist."),
+                    ("Bitte Protokoll schicken", "Hallo {autor}, kannst du mir das Protokoll schicken? Paket-Zentrum → Cockpit → Protokoll. Danke!")]:
+    c.execute("INSERT INTO snippets(user_id, title, body, created_at) VALUES (?, ?, ?, ?)", (uid, title, body, to_utc_str(now_utc())))
 c.close()
 print("Demo-Daten angelegt: tim / demo-passwort")

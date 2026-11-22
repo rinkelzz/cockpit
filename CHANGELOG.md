@@ -2,6 +2,26 @@
 
 Alle nennenswerten Änderungen an diesem Projekt. Versionen nach [Semantic Versioning](https://semver.org/lang/de/).
 
+## [0.2.0] – 2026-11-23
+
+### Neu
+- **Pull Requests** erscheinen bei den Issues (⑂ PR / ⑂ Entwurf), mit Filter „Issues & PRs / nur Issues / nur PRs“.
+  Kommentieren, Schließen und Labels gehen wie bei Issues. Beim ersten Abgleich nach dem Update holt das Cockpit
+  einmal alle offenen Issues und PRs neu.
+- **GitHub Actions:** Neuer Reiter 🚦 Actions mit den Workflows jedes Repos, ihrem letzten Lauf und den letzten
+  Läufen (Link zum Log). Fehlgeschlagene Workflows stehen auf der Übersicht und am Reiter. Laufende Läufe werden alle
+  10 Sekunden aktualisiert.
+- **Workflow per Klick starten** („Run workflow“ auf dem Standard-Branch), z. B. den Release-Workflow. Braucht das
+  Token-Recht „Actions: Read and write“ und `on: workflow_dispatch` im Workflow, sonst kommt eine verständliche Meldung.
+- **Textbausteine** für Antworten mit Platzhaltern `{autor}`, `{nummer}`, `{titel}`, `{repo}`, `{ich}`, pro Benutzer.
+- **Suche über alles** in der Kopfzeile (Taste `/`): ntfy-Nachrichten, Issues und PRs, auch nach `#Nummer`.
+- **Browser-Benachrichtigungen** pro Gerät: neue ntfy-Nachrichten ab einer wählbaren Priorität, neue oder geänderte
+  Issues/PRs, fehlgeschlagene Läufe. Nur über https, solange das Cockpit offen ist.
+
+### Hinweis
+- Für PRs und Actions braucht der GitHub-Token zusätzlich **Pull requests** und **Actions** („Read and write“).
+  Ohne Actions-Recht fehlt nur der Reiter Actions, die Issues laufen normal weiter.
+
 ## [0.1.0] – 2026-11-22
 
 Erste Version.
@@ -30,4 +50,5 @@ Erste Version.
   und gehen nie zurück an die Oberfläche (nur verdeckte Vorschau). ntfy-Server ohne Ziele auf der NAS selbst und ohne
   Weiterleitungen. Inhalte aus ntfy und GitHub werden nur als Text angezeigt.
 
+[0.2.0]: https://github.com/rinkelzz/cockpit/releases/tag/v0.2.0
 [0.1.0]: https://github.com/rinkelzz/cockpit/releases/tag/v0.1.0

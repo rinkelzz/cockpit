@@ -4,8 +4,9 @@ Nur REST-API (kein GraphQL). Jeder Benutzer hinterlegt seinen eigenen Token (fin
 Rechte „Issues: Lesen und Schreiben“ + „Metadata: Lesen“). Der Token liegt in secrets
 (gh_token:<user_id>) und steht nie in einer Sicherung.
 
-Abgleich: beim ersten Mal alle offenen Issues, danach nur, was sich seit dem letzten Abgleich
-geändert hat (?state=all&since=…). Pull Requests werden übersprungen.
+Abgleich: beim ersten Mal alle offenen Issues und Pull Requests, danach nur, was sich seit dem
+letzten Abgleich geändert hat (?state=all&since=…). Dazu die Workflows und letzten Läufe der
+GitHub Actions (braucht das Token-Recht „Actions: Read“, zum Starten „Read and write“).
 """
 import json
 import re
@@ -50,6 +51,8 @@ def _explain(e: WebError) -> str:
         return "GitHub-Abfragelimit erreicht – der nächste Abgleich klappt nach ein paar Minuten wieder"
     if e.status == 403:
         return "Keine Berechtigung (dem Token fehlt das Recht dafür) – " + str(e)
+    if e.status == 422 and "workflow_dispatch" in str(e):
+        return "Dieser Workflow lässt sich nicht von Hand starten (in der YAML-Datei fehlt „on: workflow_dispatch“)"
     if e.status == 404:
         return "Nicht gefunden (oder kein Zugriff mit diesem Token)"
     if e.status == 410:
@@ -117,11 +120,12 @@ def _store_repo(conn: sqlite3.Connection, user_id: int, r: Dict, manual: bool = 
     perms = r.get("permissions") or {}
     can_push = 1 if (perms.get("push") or perms.get("triage") or perms.get("maintain") or perms.get("admin")) else 0
     full = r["full_name"]
+    branch = str(r.get("default_branch") or "")[:100]
     conn.execute(
-        "INSERT INTO gh_repos(user_id, full_name, private, can_push, manual, selected) VALUES (?, ?, ?, ?, ?, ?) "
+        "INSERT INTO gh_repos(user_id, full_name, private, can_push, manual, selected, default_branch) VALUES (?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(user_id, full_name) DO UPDATE SET private = excluded.private, can_push = excluded.can_push, "
-        "full_name = excluded.full_name",
-        (user_id, full, 1 if r.get("private") else 0, can_push, 1 if manual else 0, 1 if select else 0))
+        "full_name = excluded.full_name, default_branch = excluded.default_branch",
+        (user_id, full, 1 if r.get("private") else 0, can_push, 1 if manual else 0, 1 if select else 0, branch))
     row = conn.execute("SELECT id FROM gh_repos WHERE user_id = ? AND full_name = ?", (user_id, full)).fetchone()
     if select is not None:
         conn.execute("UPDATE gh_repos SET selected = ? WHERE id = ?", (1 if select else 0, row[0]))
@@ -172,19 +176,21 @@ def _ts(value) -> Optional[str]:
 
 
 def store_issue(conn: sqlite3.Connection, repo_id: int, i: Dict) -> None:
-    if i.get("pull_request"):
-        return
+    """Issue oder Pull Request speichern (die Issues-Schnittstelle liefert beide)."""
+    is_pr = 1 if i.get("pull_request") else 0
     conn.execute(
         "INSERT INTO gh_issues(repo_id, number, title, state, labels, author, assignees, comments, body, html_url, "
-        "created_at, updated_at, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "created_at, updated_at, closed_at, is_pr, draft) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(repo_id, number) DO UPDATE SET title = excluded.title, state = excluded.state, labels = excluded.labels, "
         "author = excluded.author, assignees = excluded.assignees, comments = excluded.comments, body = excluded.body, "
-        "html_url = excluded.html_url, updated_at = excluded.updated_at, closed_at = excluded.closed_at",
+        "html_url = excluded.html_url, updated_at = excluded.updated_at, closed_at = excluded.closed_at, "
+        "is_pr = excluded.is_pr, draft = excluded.draft",
         (repo_id, int(i["number"]), str(i.get("title") or "")[:500], "closed" if i.get("state") == "closed" else "open",
          _labels(i), str((i.get("user") or {}).get("login") or "")[:100],
          json.dumps([str(a.get("login", ""))[:100] for a in (i.get("assignees") or []) if isinstance(a, dict)]),
          int(i.get("comments") or 0), str(i.get("body") or "")[:60000], str(i.get("html_url") or "")[:500],
-         _ts(i.get("created_at")) or now_utc_str(), _ts(i.get("updated_at")) or now_utc_str(), _ts(i.get("closed_at"))))
+         _ts(i.get("created_at")) or now_utc_str(), _ts(i.get("updated_at")) or now_utc_str(), _ts(i.get("closed_at")),
+         is_pr, 1 if is_pr and i.get("draft") else 0))
 
 
 def sync_repo(conn: sqlite3.Connection, repo: sqlite3.Row, token: str) -> int:
@@ -202,9 +208,8 @@ def sync_repo(conn: sqlite3.Connection, repo: sqlite3.Row, token: str) -> int:
         raise
     n = 0
     for i in issues:
-        if not i.get("pull_request"):
-            store_issue(conn, repo["id"], i)
-            n += 1
+        store_issue(conn, repo["id"], i)
+        n += 1
     conn.execute("UPDATE gh_repos SET synced_at = ?, error = '' WHERE id = ?",
                  (to_utc_str(started - timedelta(minutes=2)), repo["id"]))
     return n
@@ -223,6 +228,13 @@ def sync_user(conn: sqlite3.Connection, user_id: int) -> Dict:
             res["errors"].append(f"{repo['full_name']}: {e}")
             if "Abfragelimit" in str(e) or "Token" in str(e):
                 break
+            continue
+        try:
+            sync_actions(conn, repo, token)
+        except GitHubError as e:
+            if "Abfragelimit" in str(e):
+                res["errors"].append(f"{repo['full_name']}: {e}")
+                break
     conn.execute("UPDATE gh_accounts SET last_sync = ?, last_error = ? WHERE user_id = ?",
                  (now_utc_str(), "; ".join(res["errors"])[:500], user_id))
     return res
@@ -237,6 +249,87 @@ def sync_due(conn: sqlite3.Connection) -> List[Dict]:
                             "WHERE u.active = 1 AND (a.last_sync IS NULL OR a.last_sync <= ?)", (limit,)).fetchall():
         out.append(sync_user(conn, row["user_id"]))
     return out
+
+
+# --- GitHub Actions ------------------------------------------------------------
+
+RUNS_KEEP = 50   # pro Repo so viele Läufe behalten
+
+
+def sync_actions(conn: sqlite3.Connection, repo: sqlite3.Row, token: str) -> None:
+    """Workflows und die letzten Läufe eines Repos holen. Fehlende Rechte sind kein Fehler fürs Ganze –
+    sie stehen dann beim Repo (actions_error) und die Issues laufen weiter."""
+    full, rid = repo["full_name"], repo["id"]
+    try:
+        _st, _h, wf = call(token, "GET", f"/repos/{full}/actions/workflows?per_page=100")
+        _st, _h, runs = call(token, "GET", f"/repos/{full}/actions/runs?per_page=30")
+    except GitHubError as e:
+        msg = str(e)
+        if "Keine Berechtigung" in msg:
+            msg = "Dem Token fehlt das Recht „Actions: Read“ – Läufe werden nicht angezeigt"
+        conn.execute("UPDATE gh_repos SET actions_error = ? WHERE id = ?", (msg[:300], rid))
+        if "Abfragelimit" in msg:
+            raise
+        return
+    conn.execute("DELETE FROM gh_workflows WHERE repo_id = ?", (rid,))
+    for w in (wf or {}).get("workflows") or []:
+        conn.execute("INSERT OR REPLACE INTO gh_workflows(repo_id, workflow_id, name, path, state) VALUES (?, ?, ?, ?, ?)",
+                     (rid, int(w["id"]), str(w.get("name") or w.get("path") or "")[:200], str(w.get("path") or "")[:300],
+                      str(w.get("state") or "")[:40]))
+    for r in (runs or {}).get("workflow_runs") or []:
+        conn.execute(
+            "INSERT OR REPLACE INTO gh_runs(repo_id, run_id, workflow_id, name, run_number, branch, event, status, conclusion, "
+            "actor, html_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (rid, int(r["id"]), int(r.get("workflow_id") or 0), str(r.get("name") or "")[:200], int(r.get("run_number") or 0),
+             str(r.get("head_branch") or "")[:100], str(r.get("event") or "")[:40], str(r.get("status") or "")[:40],
+             str(r.get("conclusion") or "")[:40], str((r.get("actor") or {}).get("login") or "")[:100],
+             str(r.get("html_url") or "")[:500], _ts(r.get("created_at")) or now_utc_str(),
+             _ts(r.get("updated_at")) or now_utc_str()))
+    conn.execute("DELETE FROM gh_runs WHERE repo_id = ? AND run_id NOT IN "
+                 "(SELECT run_id FROM gh_runs WHERE repo_id = ? ORDER BY created_at DESC LIMIT ?)", (rid, rid, RUNS_KEEP))
+    conn.execute("UPDATE gh_repos SET actions_error = '' WHERE id = ?", (rid,))
+
+
+def own_repo(conn: sqlite3.Connection, user_id: int, repo_id: int) -> sqlite3.Row:
+    row = conn.execute("SELECT * FROM gh_repos WHERE id = ? AND user_id = ?", (repo_id, user_id)).fetchone()
+    if not row:
+        raise GitHubError("Repo nicht gefunden")
+    return row
+
+
+def dispatch(conn: sqlite3.Connection, user_id: int, repo_id: int, workflow_id: int, ref: str = "") -> Dict:
+    """Workflow von Hand starten (wie „Run workflow“ auf GitHub). Braucht „Actions: Read and write“."""
+    repo = own_repo(conn, user_id, repo_id)
+    wf = conn.execute("SELECT * FROM gh_workflows WHERE repo_id = ? AND workflow_id = ?", (repo_id, workflow_id)).fetchone()
+    if not wf:
+        raise GitHubError("Workflow nicht gefunden – bitte einmal abgleichen")
+    ref = (ref or "").strip() or repo["default_branch"] or "main"
+    if not re.match(r"^[A-Za-z0-9._/-]{1,100}$", ref) or ".." in ref:
+        raise GitHubError("Ungültiger Branch")
+    try:
+        call(get_token(conn, user_id), "POST", f"/repos/{repo['full_name']}/actions/workflows/{workflow_id}/dispatches", {"ref": ref})
+    except GitHubError as e:
+        if "Keine Berechtigung" in str(e):
+            raise GitHubError("Zum Starten braucht der Token das Recht „Actions: Read and write“")
+        raise
+    return {"repo": repo["full_name"], "workflow": wf["name"], "ref": ref}
+
+
+def run_out(r) -> Dict:
+    return {"run_id": r["run_id"], "workflow_id": r["workflow_id"], "name": r["name"], "run_number": r["run_number"],
+            "branch": r["branch"], "event": r["event"], "status": r["status"], "conclusion": r["conclusion"],
+            "actor": r["actor"], "html_url": r["html_url"], "created_at": r["created_at"], "updated_at": r["updated_at"]}
+
+
+def failing_runs(conn: sqlite3.Connection, user_id: int) -> List[Dict]:
+    """Je Workflow der neueste abgeschlossene Lauf – die, die fehlgeschlagen sind."""
+    rows = conn.execute(
+        "SELECT g.*, r.full_name FROM gh_runs g JOIN gh_repos r ON r.id = g.repo_id "
+        "WHERE r.user_id = ? AND r.selected = 1 AND g.status = 'completed' AND g.created_at = ("
+        " SELECT MAX(g2.created_at) FROM gh_runs g2 WHERE g2.repo_id = g.repo_id AND g2.workflow_id = g.workflow_id "
+        " AND g2.status = 'completed') AND g.conclusion IN ('failure', 'timed_out', 'startup_failure') "
+        "ORDER BY g.created_at DESC", (user_id,)).fetchall()
+    return [{**run_out(r), "repo": r["full_name"], "repo_id": r["repo_id"]} for r in rows]
 
 
 # --- Einzelnes Issue: lesen und Aktionen --------------------------------------
@@ -302,4 +395,5 @@ def issue_out(row) -> Dict:
             "state": row["state"], "labels": json.loads(row["labels"] or "[]"), "author": row["author"],
             "assignees": json.loads(row["assignees"] or "[]"), "comments": row["comments"], "html_url": row["html_url"],
             "created_at": row["created_at"], "updated_at": row["updated_at"], "closed_at": row["closed_at"],
-            "can_push": bool(row["can_push"]), "unseen": not row["seen_at"] or row["updated_at"] > row["seen_at"]}
+            "can_push": bool(row["can_push"]), "unseen": not row["seen_at"] or row["updated_at"] > row["seen_at"],
+            "is_pr": bool(row["is_pr"]), "draft": bool(row["draft"])}

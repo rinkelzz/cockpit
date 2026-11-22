@@ -27,10 +27,13 @@
 <header>
   <h1 class="brand"><img class="brandIcon" src="static/icon.png" alt=""><img class="brandLogo hidden" alt="">
     <span><span>Cockpit</span><small class="brandCompany"></small></span></h1>
+  <div class="hsearch"><input id="gq" type="search" autocomplete="off" placeholder="Suchen … (Nachrichten, Issues)" aria-label="Suchen"><kbd>/</kbd>
+    <div class="sres hidden" id="gres"></div></div>
   <nav id="tabs">
     <button data-tab="start">🏠 Übersicht</button>
     <button data-tab="ntfy">🔔 ntfy <span class="nbadge hidden" id="ntfyBadge"></span></button>
     <button data-tab="issues">🐙 Issues <span class="nbadge grey hidden" id="ghBadge"></span></button>
+    <button data-tab="actions">🚦 Actions <span class="nbadge hidden" id="acBadge"></span></button>
     <button data-tab="quellen">🔌 Verbindungen</button>
     <button data-tab="admin" class="admin hidden">Verwaltung</button>
   </nav>
@@ -49,6 +52,9 @@
 
   <!-- ISSUES -->
   <div data-page="issues" class="page hidden"><div id="issuesMain" class="pgrid"></div></div>
+
+  <!-- ACTIONS -->
+  <div data-page="actions" class="page hidden"><div id="actionsMain" class="pgrid"></div></div>
 
   <!-- VERBINDUNGEN (pro Benutzer) -->
   <div data-page="quellen" class="page hidden"><div id="quellenMain" class="pgrid"></div></div>

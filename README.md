@@ -11,8 +11,9 @@ einem Ort. Nachrichten bleiben gespeichert, auch wenn der ntfy-Server sie längs
 direkt im Cockpit **kommentieren, schließen und mit Labels versehen**. Jeder Benutzer hat sein **eigenes Cockpit**
 mit eigenen Topics und eigenem GitHub-Token.
 
-> **Stand 0.1:** ntfy-Topics abonnieren (ntfy.sh oder eigener Server, mit oder ohne Anmeldung), GitHub-Issues der
-> ausgewählten Repos (eigene, Organisationen, fremde öffentliche) mit Filtern, Kommentieren, Schließen und Labels.
+> **Stand 0.2:** ntfy-Topics abonnieren (ntfy.sh oder eigener Server, mit oder ohne Anmeldung), GitHub-Issues und
+> **Pull Requests** der ausgewählten Repos mit Kommentieren, Schließen und Labels, **GitHub Actions** mit Status und
+> **Workflow starten per Klick**, **Textbausteine**, **Suche über alles** und **Browser-Benachrichtigungen**.
 > Siehe [Fahrplan](#fahrplan).
 
 ![Übersicht](docs/screenshots/uebersicht.png)
@@ -64,6 +65,33 @@ mit eigenen Topics und eigenem GitHub-Token.
 
 ![Issues](docs/screenshots/issues.png)
 
+### Pull Requests (0.2)
+
+PRs erscheinen zusammen mit den Issues, gekennzeichnet mit **⑂ PR** bzw. **⑂ Entwurf**. Über den Filter „Art“ siehst du nur
+Issues oder nur PRs. Kommentieren, Schließen und Labels funktionieren wie bei Issues.
+
+### GitHub Actions (0.2)
+
+- Reiter **🚦 Actions**: pro Repo die Workflows mit ihrem letzten Lauf (✓ erfolgreich, ✗ fehlgeschlagen, ⏳ läuft) und den
+  letzten Läufen mit Link zum Log. Repos mit roten oder laufenden Workflows stehen oben.
+- **▶ Starten** entspricht „Run workflow“ auf GitHub (auf dem Standard-Branch). Damit startest du z. B. den
+  **Release-Workflow** direkt aus dem Cockpit. Das klappt bei Workflows mit `on: workflow_dispatch`.
+- Fehlgeschlagene Workflows zählen auf der Übersicht und am Reiter. Solange ein Lauf aktiv ist, aktualisiert sich die Seite alle
+  10 Sekunden.
+
+![Actions](docs/screenshots/actions.png)
+
+### Textbausteine, Suche und Benachrichtigungen (0.2)
+
+- **Textbausteine** für Antworten, mit Platzhaltern `{autor}` (wird zu `@name`), `{nummer}`, `{titel}`, `{repo}` und
+  `{ich}`. Anlegen unter 🔌 Verbindungen, einfügen im Issue über „✎ Textbaustein …“.
+- **Suche über alles** in der Kopfzeile (Taste <kbd>/</kbd>): ntfy-Nachrichten, Issues und PRs, auch `#48`.
+- **Browser-Benachrichtigungen** pro Gerät, solange das Cockpit offen ist: neue ntfy-Nachrichten ab einer wählbaren
+  Priorität, neue oder geänderte Issues/PRs und fehlgeschlagene Läufe. Das klappt nur über **https**, also im DSM-Fenster
+  über https oder über den Reverse Proxy, nicht über http im LAN.
+
+![Textbaustein](docs/screenshots/textbaustein.png)
+
 ### Übersicht
 
 Kacheln mit ungelesenen Nachrichten, offenen und neuen Issues, darunter die neuesten Nachrichten und die offenen Issues
@@ -100,7 +128,9 @@ dessen Adresse ein (auch im LAN, z. B. `http://192.168.1.20:8090`) und wählst b
 1. Auf GitHub einen **Fine-grained Token** anlegen:
    [Settings → Developer settings → Fine-grained tokens → Generate new token](https://github.com/settings/personal-access-tokens/new).
    - **Repository access:** „All repositories“ oder die gewünschten Repos.
-   - **Permissions → Repository permissions → Issues:** „Read and write“. „Metadata: Read“ setzt GitHub selbst.
+   - **Permissions → Repositories → Add permissions:** **Issues**, **Pull requests** und **Actions**, jeweils
+     „Read and write“. „Metadata: Read“ setzt GitHub selbst. Ohne Actions fehlt nur der Reiter 🚦 Actions,
+     ohne „Read and write“ bei Actions nur der Knopf „▶ Starten“.
 2. Im Cockpit: **🔌 Verbindungen → GitHub** den Token einfügen und speichern. Das Cockpit prüft ihn und lädt deine Repos.
 3. Die gewünschten Repos anhaken und **Auswahl speichern**. Der erste Abgleich läuft sofort.
 
@@ -120,7 +150,7 @@ nur Benutzer, Einstellungen, Mail, System (Port, Sicherung, Updates) und das Än
 | Version | Inhalt |
 |---|---|
 | **0.1** ✅ | ntfy-Empfang (Hintergrund-Stream, mehrere Topics, Anmeldung), GitHub-Issues mit Kommentieren/Schließen/Labels, Übersicht, mehrere Benutzer |
-| 0.2 | Pull Requests und Status der GitHub Actions (fehlgeschlagene Läufe rot), **Release-Workflow per Klick starten**, Textbausteine für Antworten, Suche über alles, Browser-Benachrichtigungen |
+| **0.2** ✅ | Pull Requests, GitHub Actions (Status, fehlgeschlagene Läufe rot), **Workflow per Klick starten**, Textbausteine, Suche über alles, Browser-Benachrichtigungen |
 | 0.3 | Brücke: neue Issues und Kommentare als ntfy-Push aufs Handy (mit Filterregeln pro Repo), Aufbewahrungsfrist einstellbar |
 | später | Knopf „Mit GitHub anmelden“ (Device Flow) statt Token |
 
@@ -229,8 +259,10 @@ alle Prozessoren von PyPI).
 **Cockpit** is a Synology DSM 7 package that brings your **ntfy push notifications** and the **GitHub issues** of your
 repositories together in one place. It keeps a background stream open to each ntfy topic (ntfy.sh or self-hosted, with
 or without auth) and stores the messages, so they outlive the server's cache. Issues of the repositories you select
-(your own, organisations, or any public repo) are synced every few minutes via the GitHub REST API; you can comment,
-close/reopen and set labels right from the app. Every user gets their own cockpit with their own topics and GitHub
-token (fine-grained, *Issues: read and write*). Tokens and topic names are treated like passwords and never end up in
+(your own, organisations, or any public repo) are synced every few minutes via the GitHub REST API, including pull
+requests; you can comment, close/reopen and set labels right from the app. A GitHub Actions view shows the latest run per
+workflow and lets you trigger `workflow_dispatch` workflows (e.g. your release) with one click. Reply snippets, a global
+search and per-device browser notifications are included. Every user gets their own cockpit with their own topics and GitHub
+token (fine-grained: *Issues*, *Pull requests*, *Actions* – read and write). Tokens and topic names are treated like passwords and never end up in
 backups. DSM single sign-on, nightly backups, updates via Package Center, audit log. One `noarch` package for Intel/AMD
 and ARM. The UI is in German. MIT licensed.

@@ -5,7 +5,8 @@
 const ck = {
   ov: null,
   msgs: [], mf: { topic: "", unread: false, prio: 1, q: "" }, msgMore: false,
-  issues: [], labels: [], f: { state: "open", repo: "", label: "", q: "" }, sel: null, detail: null,
+  issues: [], labels: [], f: { state: "open", kind: "all", repo: "", label: "", q: "" }, sel: null, detail: null,
+  snippets: null, actions: null, acTimer: null, editSnippet: null, notif: null,
   topics: [], account: null, editTopic: null,
   timer: null,
 };
@@ -60,27 +61,33 @@ function msgHtml(m, actions) {
 // ---------- Start, Abzeichen, Aktualisierung ----------
 async function refreshOverview() {
   try { ck.ov = await api("overview"); } catch (e) { return; }
-  const n = ck.ov.ntfy.unread, g = ck.ov.github.unseen;
+  const n = ck.ov.ntfy.unread, g = ck.ov.github.unseen, f = ck.ov.github.failing.length;
   $("ntfyBadge").textContent = n; $("ntfyBadge").classList.toggle("hidden", !n);
   $("ghBadge").textContent = g; $("ghBadge").classList.toggle("hidden", !g);
+  $("acBadge").textContent = f; $("acBadge").classList.toggle("hidden", !f);
+  notifyChanges(ck.ov);
 }
 window.cockpitStart = function () {
   refreshOverview();
   clearInterval(ck.timer);
   ck.timer = setInterval(async () => {
     if (document.hidden || !state.me) return;
-    const before = ck.ov ? ck.ov.ntfy.latest.map(m => m.id).join() + "|" + ck.ov.github.unseen + "|" + ck.ov.ntfy.unread : "";
+    const sig = () => ck.ov ? [ck.ov.ntfy.latest.map(m => m.id).join(), ck.ov.github.unseen, ck.ov.ntfy.unread,
+      ck.ov.github.failing.map(r => r.run_id).join(), ck.ov.github.running].join("|") : "";
+    const before = sig();
     await refreshOverview();
-    const after = ck.ov ? ck.ov.ntfy.latest.map(m => m.id).join() + "|" + ck.ov.github.unseen + "|" + ck.ov.ntfy.unread : "";
+    const after = sig();
     if (before === after || typing()) return;
     if (state.tab === "start") renderStart();
     if (state.tab === "ntfy") loadMessages().catch(() => {});
+    if (state.tab === "actions") showActions().catch(() => {});
   }, POLL_MS);
 };
 window.docShow = async function (name) {
   if (name === "start") { await refreshOverview(); renderStart(); }
   if (name === "ntfy") await showNtfy();
   if (name === "issues") await showIssues();
+  if (name === "actions") await showActions();
   if (name === "quellen") await showQuellen();
 };
 
@@ -98,19 +105,24 @@ function renderStart() {
       <button class="primary" data-go="quellen">🔌 Verbindungen einrichten</button></section>` : ""}
     <div class="kpis">
       <div class="card kpi" data-go="ntfy"><b>${n.unread}</b><span>ungelesene ntfy-Nachrichten</span></div>
-      <div class="card kpi" data-go="issues"><b>${g.open}</b><span>offene Issues</span></div>
+      <div class="card kpi" data-go="issues"><b>${g.open}</b><span>offene Issues${g.open_prs ? ` · ${g.open_prs} PRs` : ""}</span></div>
       <div class="card kpi" data-go="issues"><b>${g.new_24h}</b><span>neue Issues seit gestern</span></div>
-      <div class="card kpi" data-go="quellen"><b>${g.repos.length}</b><span>Repos im Blick</span></div>
+      <div class="card kpi ${g.failing.length ? "failbox" : ""}" data-go="actions"><b>${g.failing.length ? "✗ " + g.failing.length : g.running ? "⏳ " + g.running : "✓"}</b>
+        <span>${g.failing.length ? "fehlgeschlagene Workflows" : g.running ? "Läufe gerade aktiv" : "Actions alle grün"}</span></div>
     </div>
+    ${g.failing.length ? `<section class="card failbox"><div class="ctitle"><h2>🚦 Fehlgeschlagen</h2><a href="#actions" data-go="actions">alle Actions →</a></div>
+      ${g.failing.map(r => `<div class="msg"><div class="prio p5"></div><div class="body"><div class="t">${esc(r.name)} #${r.run_number}</div>
+        <div class="m">${esc(r.repo)} · ${esc(r.branch)} · ${ago(r.updated_at)}</div></div>
+        <div class="meta"><a href="${esc(safeUrl(r.html_url))}" target="_blank" rel="noopener noreferrer">Log ↗</a></div></div>`).join("")}</section>` : ""}
     <div class="two">
       <section class="card"><div class="ctitle"><h2>Neueste ntfy-Nachrichten</h2><a href="#ntfy" data-go="ntfy">alle →</a></div>
         ${n.latest.length ? n.latest.map(m => msgHtml(m, false)).join("") :
           `<p class="muted">${n.topics.length ? "Noch keine Nachrichten empfangen." : "Noch kein Topic eingerichtet."}</p>`}</section>
       <section class="card"><div class="ctitle"><h2>Offene Issues pro Repo</h2><a href="#issues" data-go="issues">alle →</a></div>
-        ${g.repos.length ? `<table><thead><tr><th>Repo</th><th class="num">offen</th><th class="num">neu</th><th>zuletzt</th></tr></thead><tbody>` +
+        ${g.repos.length ? `<table><thead><tr><th>Repo</th><th class="num">offen</th><th class="num">PRs</th><th class="num">neu</th><th>zuletzt</th></tr></thead><tbody>` +
           g.repos.map(r => `<tr data-repo="${r.id}" style="cursor:pointer"><td>${esc(r.full_name.split("/")[1] || r.full_name)}
               ${r.error ? ' <span class="tag bad" title="' + esc(r.error) + '">Fehler</span>' : ""}</td>
-            <td class="num">${r.open}</td><td class="num">${r.unseen ? `<span class="nbadge">${r.unseen}</span>` : "–"}</td>
+            <td class="num">${r.open}</td><td class="num">${r.prs || "–"}</td><td class="num">${r.unseen ? `<span class="nbadge">${r.unseen}</span>` : "–"}</td>
             <td>${ago(r.last_update)}</td></tr>`).join("") + "</tbody></table>"
           : `<p class="muted">${g.token_set ? "Noch keine Repos ausgewählt." : "Noch kein GitHub-Token eingetragen."}</p>`}
         ${g.last_error ? `<p class="err small">${esc(g.last_error)}</p>` : ""}</section>
@@ -215,6 +227,7 @@ function renderIssuesFrame() {
     ${a.last_error ? `<div class="err">${esc(a.last_error)}</div>` : ""}
     <div class="filters">
       <select id="iRepo"><option value="">alle Repos</option>${sel.map(r => `<option value="${r.id}">${esc(r.full_name)}</option>`).join("")}</select>
+      <select id="iKind"><option value="all">Issues &amp; PRs</option><option value="issue">nur Issues</option><option value="pr">nur Pull Requests</option></select>
       <select id="iState"><option value="open">offen</option><option value="closed">geschlossen</option><option value="all">alle</option></select>
       <select id="iLabel"><option value="">alle Labels</option></select>
       <input type="search" id="iQ" placeholder="Titel, Autor oder #Nummer …" value="${esc(f.q)}">
@@ -225,7 +238,8 @@ function renderIssuesFrame() {
     </div>
     <div class="err" id="iErr"></div>`;
   if ($("iGo")) $("iGo").onclick = () => showTab("quellen");
-  $("iRepo").value = f.repo; $("iState").value = f.state;
+  $("iRepo").value = f.repo; $("iState").value = f.state; $("iKind").value = f.kind;
+  $("iKind").onchange = () => { f.kind = $("iKind").value; loadIssues(); };
   $("iRepo").onchange = () => { f.repo = $("iRepo").value; loadIssues(); };
   $("iState").onchange = () => { f.state = $("iState").value; loadIssues(); };
   $("iLabel").onchange = () => { f.label = $("iLabel").value; loadIssues(); };
@@ -240,7 +254,7 @@ function renderIssuesFrame() {
   };
 }
 async function loadIssues() {
-  const f = ck.f, p = new URLSearchParams({ state: f.state });
+  const f = ck.f, p = new URLSearchParams({ state: f.state, kind: f.kind });
   if (f.repo) p.set("repo_id", f.repo);
   if (f.label) p.set("label", f.label);
   if (f.q) p.set("q", f.q);
@@ -251,7 +265,7 @@ async function loadIssues() {
   $("iList").innerHTML = ck.issues.length ? ck.issues.map(i => `
     <div class="irow ${i.unseen ? "unseen" : ""} ${ck.sel === i.id ? "on" : ""}" data-iid="${i.id}">
       <span class="nr">#${i.number}</span>
-      <span><span class="ti">${esc(i.title)}</span><br><span class="rp">${esc(i.repo.split("/")[1] || i.repo)}</span>
+      <span><span class="ti">${prTag(i)}${esc(i.title)}</span><br><span class="rp">${esc(i.repo.split("/")[1] || i.repo)}</span>
         ${i.labels.map(labelChip).join("")}${i.state === "closed" ? ' <span class="state closed">geschlossen</span>' : ""}</span>
       <span class="cm" title="Kommentare">💬 ${i.comments}</span><span class="up">${ago(i.updated_at)}</span>
     </div>`).join("") : '<p class="muted" style="padding:14px">Keine Issues für diese Auswahl. 🎉</p>';
@@ -271,7 +285,7 @@ function renderDetail(labelEdit) {
   const d = ck.detail;
   const open = d.state === "open";
   $("iDetail").innerHTML = `
-    <div><h3>#${d.number} ${esc(d.title)}</h3>
+    <div><h3>${prTag(d)}#${d.number} ${esc(d.title)}</h3>
       <div class="muted small">${esc(d.repo)} · geöffnet von ${esc(d.author)} · ${ago(d.created_at)} ·
         <a href="${esc(safeUrl(d.html_url))}" target="_blank" rel="noopener noreferrer">auf GitHub ↗</a></div></div>
     <div class="row"><span class="state ${d.state}">${open ? "offen" : "geschlossen"}</span>${d.labels.map(labelChip).join("")}
@@ -280,6 +294,8 @@ function renderDetail(labelEdit) {
     ${d.body ? `<div class="cmt"><div class="h">${esc(d.author)} · ${ago(d.created_at)}</div><div class="b">${esc(d.body)}</div></div>` : ""}
     ${d.comment_list.map(c => `<div class="cmt"><div class="h">${esc(c.author)} · ${ago(c.created_at)}</div><div class="b">${esc(c.body)}</div></div>`).join("")}
     ${d.comments_error ? `<p class="err small">Kommentare: ${esc(d.comments_error)}</p>` : ""}
+    <div class="row"><select id="dSnip" title="Textbaustein einfügen"><option value="">✎ Textbaustein …</option></select>
+      <a href="#quellen" class="small" id="dSnipEdit">bearbeiten</a></div>
     <textarea id="dBody" placeholder="Antwort schreiben … (Markdown)"></textarea>
     <div class="row">
       <button class="primary" id="dSend">Kommentieren</button>
@@ -296,6 +312,8 @@ function renderDetail(labelEdit) {
     catch (e) { $("dErr").textContent = e.message; busy(false); }
   };
   const body = () => $("dBody").value.trim();
+  fillSnippetSelect(d);
+  $("dSnipEdit").onclick = (e) => { e.preventDefault(); showTab("quellen"); };
   $("dSend").onclick = () => body() ? act(() => api(`github/issues/${d.id}/comment`, { method: "POST", body: { body: body() } }), "Kommentar gesendet.")
     : ($("dErr").textContent = "Bitte zuerst eine Antwort schreiben.");
   if ($("dSendClose")) $("dSendClose").onclick = () => body() ? act(() => api(`github/issues/${d.id}/comment`, { method: "POST", body: { body: body(), close: true } }), "Kommentiert und geschlossen.")
@@ -319,7 +337,7 @@ function renderDetail(labelEdit) {
 
 // ---------- Verbindungen ----------
 async function showQuellen() {
-  [ck.topics, ck.account] = await Promise.all([api("ntfy/topics"), api("github/account")]);
+  [ck.topics, ck.account, ck.snippets] = await Promise.all([api("ntfy/topics"), api("github/account"), api("github/snippets")]);
   renderQuellen();
 }
 function topicForm(t) {
@@ -403,7 +421,8 @@ function renderQuellen() {
         <ol style="padding-left:20px;margin:6px 0">
           <li>Auf GitHub: <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Settings → Developer settings → Fine-grained tokens → Generate new token</a>.</li>
           <li>Name z. B. „Cockpit“, Ablaufdatum nach Wunsch. Unter <b>Repository access</b> „All repositories“ oder die gewünschten Repos wählen.</li>
-          <li>Unter <b>Permissions → Repository permissions</b>: <b>Issues</b> auf „Read and write“ (Metadata „Read“ setzt GitHub selbst).</li>
+          <li>Unter <b>Permissions → Repositories → Add permissions</b>: <b>Issues</b>, <b>Pull requests</b> und <b>Actions</b> hinzufügen,
+            jeweils auf „Read and write“ (Metadata „Read“ setzt GitHub selbst). Ohne Actions fehlt nur der Reiter 🚦 Actions.</li>
           <li>„Generate token“ → Token kopieren und hier einfügen. Er wird nicht mitgesichert und nie wieder angezeigt.</li>
         </ol></details>
       ${a.token_set ? `
@@ -422,7 +441,12 @@ function renderQuellen() {
           Abgleich alle paar Minuten automatisch.</p>` : ""}
       <div class="err" id="qgErr"></div>
     </section>
+    </div>
+    <div class="two">
+    <section class="card" id="snipCard"></section>
+    <section class="card" id="notifCard"></section>
     </div>`;
+  renderSnippets(); renderNotifCard();
 
   // ntfy
   if ($("tNew")) $("tNew").onclick = () => { ck.editTopic = "new"; renderQuellen(); };
@@ -485,4 +509,244 @@ function renderQuellen() {
     try { await api("github/repos/" + b.dataset.rdel, { method: "DELETE" }); ck.account = await api("github/account"); renderQuellen(); refreshOverview(); }
     catch (err) { gErr(err); }
   });
+}
+
+
+// ---------- Pull Requests ----------
+function prTag(i) {
+  if (!i.is_pr) return "";
+  return i.draft ? '<span class="pr draft" title="Pull Request (Entwurf)">⑂ Entwurf</span>' : '<span class="pr" title="Pull Request">⑂ PR</span>';
+}
+
+// ---------- Textbausteine ----------
+const SNIP_VARS = "{autor} {nummer} {titel} {repo} {ich}";
+function applySnippet(text, d) {
+  const me = (state.me && state.me.display_name) || "";
+  return text.replace(/\{(autor|nummer|titel|repo|ich)\}/g, (_, k) =>
+    ({ autor: "@" + d.author, nummer: d.number, titel: d.title, repo: d.repo, ich: me })[k]);
+}
+async function fillSnippetSelect(d) {
+  if (!ck.snippets) { try { ck.snippets = await api("github/snippets"); } catch (e) { ck.snippets = []; } }
+  const sel = $("dSnip"); if (!sel) return;
+  sel.innerHTML = '<option value="">✎ Textbaustein …</option>' + ck.snippets.map(x => `<option value="${x.id}">${esc(x.title)}</option>`).join("");
+  sel.classList.toggle("hidden", !ck.snippets.length);
+  $("dSnipEdit").textContent = ck.snippets.length ? "bearbeiten" : "＋ Textbausteine anlegen";
+  sel.onchange = () => {
+    const sn = ck.snippets.find(x => x.id === Number(sel.value)); sel.value = "";
+    if (!sn) return;
+    const ta = $("dBody"), txt = applySnippet(sn.body, d);
+    const a = ta.selectionStart || 0, b = ta.selectionEnd || 0;
+    ta.value = ta.value.slice(0, a) + txt + ta.value.slice(b);
+    ta.focus(); ta.selectionStart = ta.selectionEnd = a + txt.length;
+  };
+}
+function renderSnippets() {
+  const box = $("snipCard"); if (!box) return;
+  const list = ck.snippets || [], ed = ck.editSnippet;
+  const form = (x) => `<div class="hint snipform"><div class="fgrid"><label>Titel <input id="snTitle" maxlength="80" value="${esc(x ? x.title : "")}" placeholder="z. B. Danke + Version"></label></div>
+      <label style="margin-top:8px">Text <textarea id="snBody" placeholder="Danke {autor}! Ist in der nächsten Version drin.">${esc(x ? x.body : "")}</textarea></label>
+      <p class="muted small" style="margin:4px 0">Platzhalter: <code>${SNIP_VARS}</code></p>
+      <div class="row"><button class="primary mini" id="snSave">Speichern</button><button class="mini" id="snCancel">Abbrechen</button></div></div>`;
+  box.innerHTML = `<div class="ctitle"><h2>✎ Textbausteine</h2>${ed === "new" ? "" : '<button class="mini primary" id="snNew">＋ Baustein</button>'}</div>
+    <p class="muted small" style="margin-top:0">Für Antworten auf Issues und PRs – im Issue über „✎ Textbaustein …“ einfügen.</p>
+    ${ed === "new" ? form(null) : ""}
+    ${list.map(x => ed === x.id ? form(x) : `<div class="snip"><div><b>${esc(x.title)}</b><pre>${esc(x.body)}</pre></div>
+      <div class="row"><button class="mini" data-snedit="${x.id}">Bearbeiten</button><button class="mini danger" data-sndel="${x.id}">🗑</button></div></div>`).join("")
+      || (ed === "new" ? "" : '<p class="muted">Noch keine Textbausteine.</p>')}
+    <div class="err" id="snErr"></div>`;
+  if ($("snNew")) $("snNew").onclick = () => { ck.editSnippet = "new"; renderSnippets(); $("snTitle").focus(); };
+  if ($("snCancel")) $("snCancel").onclick = () => { ck.editSnippet = null; renderSnippets(); };
+  if ($("snSave")) $("snSave").onclick = async () => {
+    const body = { title: $("snTitle").value.trim(), body: $("snBody").value };
+    try {
+      if (ed === "new") await api("github/snippets", { method: "POST", body });
+      else await api("github/snippets/" + ed, { method: "PUT", body });
+      ck.snippets = await api("github/snippets"); ck.editSnippet = null; renderSnippets(); okMsg($("snErr"), "Gespeichert.");
+    } catch (e) { $("snErr").textContent = e.message; }
+  };
+  $$("#snipCard [data-snedit]").forEach(b => b.onclick = () => { ck.editSnippet = Number(b.dataset.snedit); renderSnippets(); });
+  $$("#snipCard [data-sndel]").forEach(b => b.onclick = async () => {
+    const x = list.find(y => y.id === Number(b.dataset.sndel));
+    if (!confirm(`Textbaustein „${x.title}“ löschen?`)) return;
+    await api("github/snippets/" + x.id, { method: "DELETE" }); ck.snippets = await api("github/snippets"); renderSnippets();
+  });
+}
+
+// ---------- Actions ----------
+function runBadge(r) {
+  if (!r) return '<span class="run off">noch nie gelaufen</span>';
+  if (r.status !== "completed") return `<span class="run busy">${r.status === "queued" ? "wartet" : "läuft"}</span>`;
+  const map = { success: ["ok", "✓ erfolgreich"], failure: ["bad", "✗ fehlgeschlagen"], timed_out: ["bad", "✗ Zeitüberschreitung"],
+                startup_failure: ["bad", "✗ Startfehler"], cancelled: ["off", "abgebrochen"], skipped: ["off", "übersprungen"],
+                neutral: ["off", "neutral"], action_required: ["busy", "wartet auf Freigabe"] };
+  const [cls, txt] = map[r.conclusion] || ["off", r.conclusion || r.status];
+  return `<span class="run ${cls}">${txt}</span>`;
+}
+async function showActions() {
+  ck.actions = await api("github/actions");
+  renderActions();
+}
+function renderActions() {
+  const a = ck.actions; if (!a) return;
+  const running = a.repos.some(r => r.runs.some(x => x.status !== "completed"));
+  // Rote und laufende Repos nach oben
+  const rank = (r) => a.failing.some(f => f.repo_id === r.id) ? 0 : r.runs.some(x => x.status !== "completed") ? 1 : 2;
+  a.repos.sort((x, y) => rank(x) - rank(y) || x.full_name.localeCompare(y.full_name));
+  $("actionsMain").innerHTML = `
+    <div class="ptitle"><h2>GitHub Actions</h2>
+      ${a.failing.length ? `<span class="run bad">${a.failing.length} fehlgeschlagen</span>` : a.repos.length ? '<span class="run ok">alles grün</span>' : ""}
+      ${running ? '<span class="run busy">läuft gerade</span>' : ""}</div>
+    ${!a.repos.length ? '<section class="card"><p>Noch keine Repos ausgewählt.</p><button class="primary" data-go="quellen">🔌 Repos auswählen</button></section>' : ""}
+    ${a.repos.map(r => `<section class="card">
+      <div class="ctitle"><h2>${esc(r.full_name)}</h2><button class="mini" data-acref="${r.id}" title="Läufe jetzt neu laden">↻ neu laden</button></div>
+      ${r.actions_error ? `<p class="err small">${esc(r.actions_error)}</p>` : ""}
+      ${r.workflows.length ? `<div class="scroll"><table><thead><tr><th>Workflow</th><th>letzter Lauf</th><th>wann</th><th>Branch</th><th></th></tr></thead><tbody>` +
+        r.workflows.map(w => `<tr class="wfrow"><td><b>${esc(w.name)}</b><br><span class="muted small mono">${esc(w.path.replace(".github/workflows/", ""))}</span></td>
+          <td>${w.last_run ? `<a href="${esc(safeUrl(w.last_run.html_url))}" target="_blank" rel="noopener noreferrer">${runBadge(w.last_run)}</a> <span class="muted small">#${w.last_run.run_number}</span>` : runBadge(null)}</td>
+          <td class="nowrap">${w.last_run ? ago(w.last_run.created_at) : "–"}</td><td>${w.last_run ? esc(w.last_run.branch) : "–"}</td>
+          <td class="num">${r.can_push && w.state === "active" ? `<button class="mini primary" data-dispatch="${r.id}:${w.workflow_id}" data-wfname="${esc(w.name)}" data-branch="${esc(r.default_branch || "main")}">▶ Starten</button>` : ""}</td></tr>`).join("") +
+        "</tbody></table></div>" : (r.actions_error ? "" : '<p class="muted">Keine Workflows in diesem Repo.</p>')}
+      ${r.runs.length ? `<details class="small" style="margin-top:8px"><summary>Letzte Läufe (${r.runs.length})</summary>
+        <table style="margin-top:6px"><tbody>${r.runs.map(x => `<tr><td>${runBadge(x)}</td><td>${esc(x.name)} #${x.run_number}</td>
+          <td>${esc(x.branch)}</td><td class="muted">${esc(x.event)}</td><td class="nowrap">${ago(x.created_at)}</td>
+          <td><a href="${esc(safeUrl(x.html_url))}" target="_blank" rel="noopener noreferrer">↗</a></td></tr>`).join("")}</tbody></table></details>` : ""}
+    </section>`).join("")}
+    <p class="muted small">„▶ Starten“ entspricht „Run workflow“ auf GitHub (auf dem Standard-Branch) und klappt nur bei Workflows mit
+      <code>on: workflow_dispatch</code>. Dafür braucht der Token das Recht „Actions: Read and write“.</p>
+    <div class="err" id="acErr"></div>`;
+  $$("#actionsMain [data-go]").forEach(el => el.onclick = () => showTab(el.dataset.go));
+  $$("#actionsMain [data-acref]").forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { ck.actions = await api(`github/actions/${b.dataset.acref}/refresh`, { method: "POST" }); renderActions(); refreshOverview(); }
+    catch (e) { $("acErr").textContent = e.message; b.disabled = false; }
+  });
+  $$("#actionsMain [data-dispatch]").forEach(b => b.onclick = async () => {
+    const [rid, wid] = b.dataset.dispatch.split(":");
+    if (!confirm(`„${b.dataset.wfname}“ auf ${b.dataset.branch} starten?`)) return;
+    $("acErr").textContent = ""; b.disabled = true;
+    try {
+      const r = await api(`github/actions/${rid}/workflows/${wid}/dispatch`, { method: "POST", body: {} });
+      okMsg($("acErr"), r.message);
+      setTimeout(async () => { try { ck.actions = await api(`github/actions/${rid}/refresh`, { method: "POST" }); if (state.tab === "actions") renderActions(); } catch (e) { /* egal */ } }, 5000);
+    } catch (e) { $("acErr").textContent = e.message; b.disabled = false; }
+  });
+  // Solange etwas läuft: alle 10 Sekunden nachsehen
+  clearTimeout(ck.acTimer);
+  if (running) ck.acTimer = setTimeout(async () => {
+    if (state.tab !== "actions" || typing()) return;
+    for (const r of ck.actions.repos.filter(x => x.runs.some(y => y.status !== "completed"))) {
+      try { ck.actions = await api(`github/actions/${r.id}/refresh`, { method: "POST" }); } catch (e) { /* egal */ }
+    }
+    renderActions(); refreshOverview();
+  }, 10000);
+}
+
+// ---------- Suche in der Kopfzeile ----------
+(function () {
+  const inp = $("gq"), box = $("gres"); if (!inp) return;
+  let tmr, seq = 0;
+  const close = () => box.classList.add("hidden");
+  inp.addEventListener("input", () => {
+    clearTimeout(tmr);
+    const q = inp.value.trim();
+    if (q.length < 2) { close(); return; }
+    tmr = setTimeout(async () => {
+      const my = ++seq;
+      let r; try { r = await api("search?q=" + encodeURIComponent(q)); } catch (e) { return; }
+      if (my !== seq) return;
+      box.innerHTML = (r.messages.length ? "<h4>ntfy-Nachrichten</h4>" + r.messages.map(m =>
+          `<button data-sm="${m.id}" data-q="${esc(m.title)}">🔔 ${esc(m.title)}<small>${esc(m.topic)} · ${fmtTs(m.ts)} · ${esc(m.text)}</small></button>`).join("") : "") +
+        (r.issues.length ? "<h4>Issues &amp; PRs</h4>" + r.issues.map(i =>
+          `<button data-si="${i.id}">${i.is_pr ? "⑂" : "🐙"} #${i.number} ${esc(i.title)}<small>${esc(i.repo)} · ${i.state === "open" ? "offen" : "geschlossen"} · ${ago(i.updated_at)}</small></button>`).join("") : "") ||
+        '<div class="none">Nichts gefunden.</div>';
+      box.classList.remove("hidden");
+      $$("#gres [data-sm]").forEach(b => b.onclick = () => {
+        close(); inp.value = ""; Object.assign(ck.mf, { topic: "", unread: false, prio: 1, q: b.dataset.q });
+        showTab("ntfy");
+      });
+      $$("#gres [data-si]").forEach(b => b.onclick = async () => {
+        close(); inp.value = "";
+        Object.assign(ck.f, { state: "all", kind: "all", repo: "", label: "", q: "" });
+        ck.sel = Number(b.dataset.si); ck.detail = null;
+        await showTab("issues"); openIssue(ck.sel);
+      });
+    }, 220);
+  });
+  inp.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { inp.value = ""; close(); inp.blur(); }
+    if (e.key === "Enter") { const first = box.querySelector("button"); if (first) first.click(); }
+  });
+  document.addEventListener("click", (e) => { if (!e.target.closest(".hsearch")) close(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "/" && !typing() && !e.ctrlKey && !e.metaKey) { e.preventDefault(); inp.focus(); }
+  });
+})();
+
+// ---------- Browser-Benachrichtigungen (pro Gerät) ----------
+const NOTIF_KEY = "ckp_notify";
+function notifSettings() {
+  try { return Object.assign({ on: false, prio: 3, issues: true, runs: true }, JSON.parse(localStorage.getItem(NOTIF_KEY) || "{}")); }
+  catch (e) { return { on: false, prio: 3, issues: true, runs: true }; }
+}
+function saveNotif(v) { try { localStorage.setItem(NOTIF_KEY, JSON.stringify(v)); } catch (e) { /* privat */ } }
+function notifAvailable() {
+  if (!("Notification" in window)) return "Dieser Browser kann keine Benachrichtigungen anzeigen.";
+  if (!window.isSecureContext) return "Benachrichtigungen gibt es nur über https (DSM-Fenster über https oder Reverse Proxy) – nicht über http im LAN.";
+  return "";
+}
+function pop(title, body, tab) {
+  try {
+    const n = new Notification(title, { body: body || "", icon: "static/icon.png", tag: "cockpit-" + tab + "-" + title });
+    n.onclick = () => { window.focus(); showTab(tab); n.close(); };
+  } catch (e) { /* manche Browser nur über Service Worker – dann eben nicht */ }
+}
+function notifyChanges(ov) {
+  const prev = ck.notif;
+  const cur = { maxMsg: Math.max(0, ...ov.ntfy.latest.map(m => m.id)), failing: ov.github.failing.map(r => r.run_id),
+                unseen: ov.github.unseen };
+  ck.notif = cur;
+  const st = notifSettings();
+  if (!prev || !st.on || notifAvailable() || Notification.permission !== "granted") return;
+  ov.ntfy.latest.filter(m => m.id > prev.maxMsg && !m.read && m.priority >= st.prio).reverse()
+    .forEach(m => pop(m.title || m.topic, m.title ? m.message : m.message.slice(0, 200), "ntfy"));
+  if (st.runs) ov.github.failing.filter(r => !prev.failing.includes(r.run_id))
+    .forEach(r => pop(`✗ ${r.name} fehlgeschlagen`, `${r.repo} · ${r.branch} · #${r.run_number}`, "actions"));
+  if (st.issues && cur.unseen > prev.unseen)
+    pop(`${cur.unseen - prev.unseen} neue oder geänderte Issues/PRs`, "", "issues");
+}
+function renderNotifCard() {
+  const box = $("notifCard"); if (!box) return;
+  const st = notifSettings(), why = notifAvailable();
+  const perm = why ? "" : Notification.permission;
+  box.innerHTML = `<h2>🔔 Benachrichtigungen auf diesem Gerät</h2>
+    <p class="muted small" style="margin-top:0">Der Browser meldet sich, solange das Cockpit in einem Tab oder im DSM-Fenster offen ist.
+      Die Einstellung gilt nur für dieses Gerät und diesen Browser.</p>
+    ${why ? `<p class="small"><span class="tag warn">Nicht möglich</span> ${esc(why)}</p>` : `
+    <label class="inline"><input type="checkbox" id="nfOn" ${st.on && perm === "granted" ? "checked" : ""}> Benachrichtigungen einschalten</label>
+    ${perm === "denied" ? '<p class="small err">Der Browser hat Benachrichtigungen für diese Seite blockiert – in den Website-Einstellungen des Browsers erlauben.</p>' : ""}
+    <div class="fgrid" style="margin-top:8px">
+      <label>ntfy-Nachrichten ab Priorität <select id="nfPrio"><option value="1">alle</option><option value="3">normal und höher</option>
+        <option value="4">hoch und dringend</option><option value="5">nur dringend</option></select></label>
+    </div>
+    <label class="inline" style="margin-top:8px"><input type="checkbox" id="nfIssues" ${st.issues ? "checked" : ""}> neue oder geänderte Issues/PRs</label>
+    <label class="inline"><input type="checkbox" id="nfRuns" ${st.runs ? "checked" : ""}> fehlgeschlagene GitHub-Actions-Läufe</label>
+    <div class="row" style="margin-top:8px"><button class="mini" id="nfTest">Test-Benachrichtigung</button></div>`}
+    <div class="err" id="nfErr"></div>`;
+  if (why) return;
+  $("nfPrio").value = String(st.prio);
+  const save = () => saveNotif({ on: $("nfOn").checked, prio: Number($("nfPrio").value), issues: $("nfIssues").checked, runs: $("nfRuns").checked });
+  $("nfOn").onchange = async () => {
+    if ($("nfOn").checked && Notification.permission !== "granted") {
+      const p = await Notification.requestPermission();
+      if (p !== "granted") { $("nfOn").checked = false; save(); renderNotifCard(); return; }
+    }
+    save(); okMsg($("nfErr"), $("nfOn").checked ? "Eingeschaltet." : "Ausgeschaltet.");
+  };
+  ["nfPrio", "nfIssues", "nfRuns"].forEach(id => { $(id).onchange = save; });
+  $("nfTest").onclick = async () => {
+    if (Notification.permission !== "granted" && (await Notification.requestPermission()) !== "granted") {
+      $("nfErr").textContent = "Der Browser hat keine Erlaubnis gegeben."; return;
+    }
+    pop("Cockpit", "So sehen Benachrichtigungen aus.", "start");
+  };
 }

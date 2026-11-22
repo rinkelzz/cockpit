@@ -71,8 +71,8 @@ const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { ret
                 set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* egal */ } } };
 
 // ---------- Start, Anmeldung, Reiter ----------
-const TABS = ["start", "ntfy", "issues", "quellen", "admin", "me"];
-const DOC_TABS = ["start", "ntfy", "issues", "quellen"];
+const TABS = ["start", "ntfy", "issues", "actions", "quellen", "admin", "me"];
+const DOC_TABS = ["start", "ntfy", "issues", "actions", "quellen"];
 const firstTab = () => "start";
 function showLogin() {
   $("appView").classList.add("hidden"); $("loginView").classList.remove("hidden");

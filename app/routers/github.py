@@ -40,6 +40,15 @@ class LabelsIn(BaseModel):
     labels: List[str] = Field(default_factory=list, max_length=30)
 
 
+class DispatchIn(BaseModel):
+    ref: str = Field("", max_length=100, description="Branch, leer = Standard-Branch des Repos")
+
+
+class SnippetIn(BaseModel):
+    title: str = Field(..., min_length=1, max_length=80)
+    body: str = Field(..., min_length=1, max_length=10000)
+
+
 def _err(e: GitHubError):
     raise HTTPException(400, str(e))
 
@@ -57,7 +66,7 @@ def _repos(conn: sqlite3.Connection, user_id: int) -> list:
         "FROM gh_repos r WHERE r.user_id = ? ORDER BY r.selected DESC, r.full_name COLLATE NOCASE", (user_id,)).fetchall()
     return [{"id": r["id"], "full_name": r["full_name"], "selected": bool(r["selected"]), "manual": bool(r["manual"]),
              "private": bool(r["private"]), "can_push": bool(r["can_push"]), "synced_at": r["synced_at"], "error": r["error"],
-             "open": r["open_count"]} for r in rows]
+             "actions_error": r["actions_error"], "open": r["open_count"]} for r in rows]
 
 
 @router.get("/account")
@@ -106,6 +115,7 @@ def add_repo(data: AddRepoIn, user=Depends(current_user), conn: sqlite3.Connecti
         rid = github.add_repo(conn, user["id"], data.full_name)
         repo = conn.execute("SELECT * FROM gh_repos WHERE id = ?", (rid,)).fetchone()
         github.sync_repo(conn, repo, github.get_token(conn, user["id"]))
+        github.sync_actions(conn, repo, github.get_token(conn, user["id"]))
     except GitHubError as e:
         _err(e)
     audit(conn, user["id"], "gh_repo_added", f"repo:{rid}", repo["full_name"])
@@ -139,6 +149,7 @@ SELECT_ISSUES = ("SELECT i.*, r.full_name, r.can_push FROM gh_issues i JOIN gh_r
 @router.get("/issues")
 def list_issues(
     state: str = Query("open", pattern="^(open|closed|all)$"),
+    kind: str = Query("all", pattern="^(issue|pr|all)$", description="Issues, Pull Requests oder beides"),
     repo_id: Optional[int] = None,
     label: Optional[str] = Query(None, max_length=50),
     q: Optional[str] = Query(None, max_length=100),
@@ -152,6 +163,9 @@ def list_issues(
     if repo_id:
         sql += " AND i.repo_id = ?"
         args.append(repo_id)
+    if kind != "all":
+        sql += " AND i.is_pr = ?"
+        args.append(1 if kind == "pr" else 0)
     if q and q.strip():
         v = q.strip().lstrip("#")
         if v.isdigit():
@@ -261,19 +275,128 @@ def overview(user=Depends(current_user), conn: sqlite3.Connection = Depends(get_
     day_ago = to_utc_str(now_utc() - timedelta(days=1))
     repos = conn.execute(
         "SELECT r.id, r.full_name, r.error, "
-        " SUM(CASE WHEN i.state = 'open' THEN 1 ELSE 0 END) AS open_count, "
+        " SUM(CASE WHEN i.state = 'open' AND i.is_pr = 0 THEN 1 ELSE 0 END) AS open_count, "
+        " SUM(CASE WHEN i.state = 'open' AND i.is_pr = 1 THEN 1 ELSE 0 END) AS pr_count, "
         " SUM(CASE WHEN i.state = 'open' AND (i.seen_at IS NULL OR i.updated_at > i.seen_at) THEN 1 ELSE 0 END) AS unseen, "
         " MAX(i.updated_at) AS last_update "
         "FROM gh_repos r LEFT JOIN gh_issues i ON i.repo_id = r.id WHERE r.user_id = ? AND r.selected = 1 "
         "GROUP BY r.id ORDER BY open_count DESC, r.full_name COLLATE NOCASE", (uid,)).fetchall()
     new_issues = conn.execute("SELECT COUNT(*) FROM gh_issues i JOIN gh_repos r ON r.id = i.repo_id "
-                              "WHERE r.user_id = ? AND r.selected = 1 AND i.created_at >= ?", (uid, day_ago)).fetchone()[0]
+                              "WHERE r.user_id = ? AND r.selected = 1 AND i.is_pr = 0 AND i.created_at >= ?",
+                              (uid, day_ago)).fetchone()[0]
+    running = conn.execute("SELECT COUNT(*) FROM gh_runs g JOIN gh_repos r ON r.id = g.repo_id "
+                           "WHERE r.user_id = ? AND r.selected = 1 AND g.status IN ('queued', 'in_progress', 'waiting', 'pending', 'requested')",
+                           (uid,)).fetchone()[0]
     from .ntfy import _msg_out
     return {
         "ntfy": {"unread": unread, "topics": [ntfy.row_out(conn, t) for t in topics], "latest": [_msg_out(m) for m in latest]},
         "github": {**_account(conn, uid),
-                   "open": sum(r["open_count"] or 0 for r in repos), "unseen": sum(r["unseen"] or 0 for r in repos),
-                   "new_24h": new_issues,
-                   "repos": [{"id": r["id"], "full_name": r["full_name"], "open": r["open_count"] or 0, "unseen": r["unseen"] or 0,
-                              "last_update": r["last_update"], "error": r["error"]} for r in repos]},
+                   "open": sum(r["open_count"] or 0 for r in repos), "open_prs": sum(r["pr_count"] or 0 for r in repos),
+                   "unseen": sum(r["unseen"] or 0 for r in repos), "new_24h": new_issues,
+                   "failing": github.failing_runs(conn, uid), "running": running,
+                   "repos": [{"id": r["id"], "full_name": r["full_name"], "open": r["open_count"] or 0, "prs": r["pr_count"] or 0,
+                              "unseen": r["unseen"] or 0, "last_update": r["last_update"], "error": r["error"]} for r in repos]},
     }
+
+
+# --- GitHub Actions -----------------------------------------------------------
+
+@router.get("/actions")
+def list_actions(user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Pro ausgewähltem Repo: Workflows mit ihrem letzten Lauf und die letzten Läufe insgesamt."""
+    out = []
+    for repo in conn.execute("SELECT * FROM gh_repos WHERE user_id = ? AND selected = 1 ORDER BY full_name COLLATE NOCASE",
+                             (user["id"],)).fetchall():
+        runs = [github.run_out(r) for r in conn.execute(
+            "SELECT * FROM gh_runs WHERE repo_id = ? ORDER BY created_at DESC LIMIT 50", (repo["id"],)).fetchall()]
+        wfs = []
+        for w in conn.execute("SELECT * FROM gh_workflows WHERE repo_id = ? ORDER BY name COLLATE NOCASE", (repo["id"],)).fetchall():
+            mine = [r for r in runs if r["workflow_id"] == w["workflow_id"]]
+            wfs.append({"workflow_id": w["workflow_id"], "name": w["name"], "path": w["path"], "state": w["state"],
+                        "last_run": mine[0] if mine else None})
+        out.append({"id": repo["id"], "full_name": repo["full_name"], "can_push": bool(repo["can_push"]),
+                    "default_branch": repo["default_branch"], "actions_error": repo["actions_error"],
+                    "workflows": wfs, "runs": runs[:8]})
+    return {"repos": out, "failing": github.failing_runs(conn, user["id"])}
+
+
+@router.post("/actions/{repo_id}/refresh")
+def refresh_actions(repo_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    try:
+        repo = github.own_repo(conn, user["id"], repo_id)
+        github.sync_actions(conn, repo, github.get_token(conn, user["id"]))
+    except GitHubError as e:
+        _err(e)
+    return list_actions(user, conn)
+
+
+@router.post("/actions/{repo_id}/workflows/{workflow_id}/dispatch")
+def dispatch_workflow(repo_id: int, workflow_id: int, data: DispatchIn, user=Depends(current_user),
+                      conn: sqlite3.Connection = Depends(get_db)):
+    try:
+        r = github.dispatch(conn, user["id"], repo_id, workflow_id, data.ref)
+    except GitHubError as e:
+        _err(e)
+    audit(conn, user["id"], "gh_dispatch", f"repo:{repo_id}", f"{r['repo']}: {r['workflow']} auf {r['ref']}")
+    return {"ok": True, "message": f"„{r['workflow']}“ auf {r['ref']} gestartet – der Lauf erscheint in ein paar Sekunden."}
+
+
+# --- Textbausteine --------------------------------------------------------------
+
+def _snippet_out(r) -> dict:
+    return {"id": r["id"], "title": r["title"], "body": r["body"]}
+
+
+@router.get("/snippets")
+def list_snippets(user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    return [_snippet_out(r) for r in conn.execute("SELECT * FROM snippets WHERE user_id = ? ORDER BY title COLLATE NOCASE",
+                                                   (user["id"],)).fetchall()]
+
+
+@router.post("/snippets", status_code=201)
+def create_snippet(data: SnippetIn, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    if conn.execute("SELECT COUNT(*) FROM snippets WHERE user_id = ?", (user["id"],)).fetchone()[0] >= 200:
+        raise HTTPException(400, "Höchstens 200 Textbausteine")
+    cur = conn.execute("INSERT INTO snippets(user_id, title, body, created_at) VALUES (?, ?, ?, ?)",
+                       (user["id"], data.title.strip(), data.body, now_utc_str()))
+    return _snippet_out(conn.execute("SELECT * FROM snippets WHERE id = ?", (cur.lastrowid,)).fetchone())
+
+
+@router.put("/snippets/{snippet_id}")
+def update_snippet(snippet_id: int, data: SnippetIn, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    n = conn.execute("UPDATE snippets SET title = ?, body = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                     (data.title.strip(), data.body, now_utc_str(), snippet_id, user["id"])).rowcount
+    if not n:
+        raise HTTPException(404, "Textbaustein nicht gefunden")
+    return _snippet_out(conn.execute("SELECT * FROM snippets WHERE id = ?", (snippet_id,)).fetchone())
+
+
+@router.delete("/snippets/{snippet_id}")
+def delete_snippet(snippet_id: int, user=Depends(current_user), conn: sqlite3.Connection = Depends(get_db)):
+    if not conn.execute("DELETE FROM snippets WHERE id = ? AND user_id = ?", (snippet_id, user["id"])).rowcount:
+        raise HTTPException(404, "Textbaustein nicht gefunden")
+    return {"ok": True}
+
+
+# --- Suche über alles -----------------------------------------------------------
+
+@overview_router.get("/search")
+def search(q: str = Query(..., min_length=2, max_length=100), user=Depends(current_user),
+           conn: sqlite3.Connection = Depends(get_db)):
+    """ntfy-Nachrichten und Issues/PRs des Benutzers durchsuchen (je höchstens 8 Treffer)."""
+    v = q.strip()
+    like = f"%{v}%"
+    msgs = conn.execute(
+        "SELECT m.id, m.title, m.message, m.ts, m.topic_id, t.name AS topic_name, t.color AS topic_color FROM ntfy_messages m "
+        "JOIN ntfy_topics t ON t.id = m.topic_id WHERE t.user_id = ? AND (m.title LIKE ? OR m.message LIKE ? OR m.tags LIKE ?) "
+        "ORDER BY m.ts DESC LIMIT 8", (user["id"], like, like, like)).fetchall()
+    num = v.lstrip("#")
+    if num.isdigit():
+        iss = conn.execute(SELECT_ISSUES + " AND (i.number = ? OR i.title LIKE ?) ORDER BY i.updated_at DESC LIMIT 8",
+                           (user["id"], int(num), like)).fetchall()
+    else:
+        iss = conn.execute(SELECT_ISSUES + " AND (i.title LIKE ? OR i.body LIKE ? OR i.author LIKE ?) "
+                           "ORDER BY i.state = 'open' DESC, i.updated_at DESC LIMIT 8", (user["id"], like, like, like)).fetchall()
+    return {"messages": [{"id": m["id"], "title": m["title"] or m["message"][:120], "text": m["message"][:200], "ts": m["ts"],
+                          "topic_id": m["topic_id"], "topic": m["topic_name"], "color": m["topic_color"]} for m in msgs],
+            "issues": [github.issue_out(r) for r in iss]}

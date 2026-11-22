@@ -155,9 +155,60 @@ CREATE INDEX IF NOT EXISTS idx_gh_issues_state ON gh_issues(state, updated_at)
 """)
 
 
+def _m3_actions(conn: sqlite3.Connection) -> None:
+    """Version 0.2: Pull Requests, GitHub Actions (Workflows und Läufe), Textbausteine."""
+    _run(conn, """
+ALTER TABLE gh_issues ADD COLUMN is_pr INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE gh_issues ADD COLUMN draft INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE gh_repos ADD COLUMN default_branch TEXT NOT NULL DEFAULT '';
+ALTER TABLE gh_repos ADD COLUMN actions_error TEXT NOT NULL DEFAULT '';
+
+-- Bisher wurden PRs übersprungen: beim nächsten Abgleich alle offenen Issues und PRs neu holen
+UPDATE gh_repos SET synced_at = NULL;
+
+CREATE TABLE IF NOT EXISTS gh_workflows (
+    repo_id      INTEGER NOT NULL REFERENCES gh_repos(id) ON DELETE CASCADE,
+    workflow_id  INTEGER NOT NULL,
+    name         TEXT NOT NULL,
+    path         TEXT NOT NULL DEFAULT '',
+    state        TEXT NOT NULL DEFAULT 'active',
+    PRIMARY KEY (repo_id, workflow_id)
+);
+
+CREATE TABLE IF NOT EXISTS gh_runs (
+    repo_id      INTEGER NOT NULL REFERENCES gh_repos(id) ON DELETE CASCADE,
+    run_id       INTEGER NOT NULL,
+    workflow_id  INTEGER NOT NULL,
+    name         TEXT NOT NULL DEFAULT '',
+    run_number   INTEGER NOT NULL DEFAULT 0,
+    branch       TEXT NOT NULL DEFAULT '',
+    event        TEXT NOT NULL DEFAULT '',
+    status       TEXT NOT NULL DEFAULT '',     -- queued | in_progress | completed …
+    conclusion   TEXT NOT NULL DEFAULT '',     -- success | failure | cancelled | skipped …
+    actor        TEXT NOT NULL DEFAULT '',
+    html_url     TEXT NOT NULL DEFAULT '',
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    PRIMARY KEY (repo_id, run_id)
+);
+CREATE INDEX IF NOT EXISTS idx_gh_runs_wf ON gh_runs(repo_id, workflow_id, created_at);
+
+CREATE TABLE IF NOT EXISTS snippets (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title       TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_snippets_user ON snippets(user_id)
+""")
+
+
 MIGRATIONS: Dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _m1_basis,
     2: _m2_cockpit,
+    3: _m3_actions,
 }
 SCHEMA_VERSION = max(MIGRATIONS)
 

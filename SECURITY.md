@@ -64,6 +64,11 @@ Unterstützt wird jeweils die neueste Version unter [Releases](https://github.co
 - **Nur REST, nur api.github.com:** Alle GitHub-Aufrufe gehen an die feste Adresse `https://api.github.com` mit dem Token
   des jeweiligen Benutzers. Empfohlen ist ein **Fine-grained Token** nur mit „Issues: Read and write“ (und dem
   automatischen „Metadata: Read“), beschränkt auf die nötigen Repos.
+- **Workflows starten (ab 0.2):** nur in Repos, die der Benutzer selbst ausgewählt hat, nur bekannte Workflows dieses Repos,
+  nur auf dem Standard-Branch (oder einem geprüften Branch-Namen ohne `..`). Jeder Start steht im Änderungsprotokoll. GitHub
+  prüft zusätzlich, ob der Token „Actions: Read and write“ hat und ob der Workflow `workflow_dispatch` erlaubt.
+- **Browser-Benachrichtigungen** zeigt nur der Browser des angemeldeten Benutzers, aus den Daten, die er ohnehin sieht.
+  Es gibt keinen Push-Dienst, nichts verlässt die NAS.
 - **ntfy-Server:** Nur `http://` und `https://`, keine Zugangsdaten in der Adresse, **keine Ziele auf der NAS selbst**
   (`localhost`, `127.0.0.0/8`, `::1`). Weiterleitungen werden nicht befolgt, damit ein Server Token oder Passwort nicht an
   eine andere Adresse umleiten kann. Ein ntfy-Server im LAN ist erlaubt. Jeder angemeldete Benutzer kann damit Anfragen

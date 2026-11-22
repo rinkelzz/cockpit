@@ -31,13 +31,27 @@ class FakeGitHub:
     def __init__(self):
         self.calls = []
         self.repos = [
-            {"full_name": "rinkelzz/zeiterfassung", "private": False, "permissions": {"push": True}},
+            {"full_name": "rinkelzz/zeiterfassung", "private": False, "permissions": {"push": True}, "default_branch": "main"},
             {"full_name": "rinkelzz/cockpit", "private": False, "permissions": {"push": True}},
         ]
         self.issues = {"rinkelzz/zeiterfassung": [issue(48, "Ruhezeit-Warnung", labels=["enhancement"], comments=1),
                                                   issue(47, "Export bricht ab", labels=["bug"]),
                                                   issue(46, "Ein Pull Request", pr=True)]}
         self.fail = None
+        self.actions_forbidden = False
+        self.workflows = {"workflows": [{"id": 11, "name": "Tests", "path": ".github/workflows/ci.yml", "state": "active"},
+                                        {"id": 12, "name": "Release", "path": ".github/workflows/release.yml", "state": "active"}]}
+        self.runs = {"workflow_runs": [
+            {"id": 901, "workflow_id": 11, "name": "Tests", "run_number": 7, "head_branch": "main", "event": "push",
+             "status": "completed", "conclusion": "failure", "actor": {"login": "rinkelzz"},
+             "html_url": "https://github.com/rinkelzz/zeiterfassung/actions/runs/901",
+             "created_at": "2026-11-22T10:00:00Z", "updated_at": "2026-11-22T10:03:00Z"},
+            {"id": 900, "workflow_id": 11, "name": "Tests", "run_number": 6, "head_branch": "main", "event": "push",
+             "status": "completed", "conclusion": "success", "actor": {"login": "rinkelzz"}, "html_url": "x",
+             "created_at": "2026-11-21T10:00:00Z", "updated_at": "2026-11-21T10:03:00Z"},
+            {"id": 899, "workflow_id": 12, "name": "Release", "run_number": 3, "head_branch": "main", "event": "workflow_dispatch",
+             "status": "completed", "conclusion": "success", "actor": {"login": "rinkelzz"}, "html_url": "x",
+             "created_at": "2026-11-20T10:00:00Z", "updated_at": "2026-11-20T10:09:00Z"}]}
 
     def __call__(self, url, method="GET", headers=None, payload=None, timeout=20):
         assert url.startswith("https://api.github.com/")
@@ -53,6 +67,18 @@ class FakeGitHub:
             return 200, {}, self.repos
         m = re.match(r"^/repos/([^/]+/[^/?]+)(/.*)?$", path.split("?")[0])
         full, rest = m.group(1), m.group(2) or ""
+        if rest.startswith("/actions"):
+            if self.actions_forbidden:
+                raise WebError("HTTP 403: Resource not accessible by personal access token", 403)
+            if rest == "/actions/workflows" and method == "GET":
+                return 200, {}, self.workflows
+            if rest == "/actions/runs" and method == "GET":
+                return 200, {}, self.runs
+            m3 = re.match(r"^/actions/workflows/(\d+)/dispatches$", rest)
+            if m3 and method == "POST":
+                if m3.group(1) == "11":
+                    raise WebError("HTTP 422: Workflow does not have 'workflow_dispatch' trigger", 422)
+                return 204, {}, None
         if rest == "" and method == "GET":
             if full == "fremd/projekt":
                 return 200, {}, {"full_name": "fremd/projekt", "private": False, "has_issues": True,
@@ -128,24 +154,28 @@ def test_abgleich_und_aktionen(chef, gh):
     repos = chef.put("/api/v1/github/repos/selection", json={"selected": [zeit["id"]]}).json()
     assert [r["full_name"] for r in repos if r["selected"]] == ["rinkelzz/zeiterfassung"]
     r = chef.post("/api/v1/github/sync").json()
-    assert r == {"repos": 1, "changed": 2, "errors": []}             # PR übersprungen
-    assert gh.calls[-1][1] == "/repos/rinkelzz/zeiterfassung/issues?state=open&per_page=100"
+    assert r == {"repos": 1, "changed": 3, "errors": []}             # 2 Issues + 1 PR
+    issue_calls = lambda: [c[1] for c in gh.calls if "/issues?" in c[1]]
+    assert issue_calls()[-1] == "/repos/rinkelzz/zeiterfassung/issues?state=open&per_page=100"
     chef.post("/api/v1/github/sync")
-    assert "state=all" in gh.calls[-1][1] and "since=" in gh.calls[-1][1]   # danach nur Änderungen
+    assert "state=all" in issue_calls()[-1] and "since=" in issue_calls()[-1]   # danach nur Änderungen
 
-    lst = chef.get("/api/v1/github/issues").json()
+    alle = chef.get("/api/v1/github/issues").json()["issues"]
+    assert [(i["number"], i["is_pr"]) for i in alle] == [(48, False), (47, False), (46, True)]
+    assert [i["number"] for i in chef.get("/api/v1/github/issues?kind=pr").json()["issues"]] == [46]
+    lst = chef.get("/api/v1/github/issues?kind=issue").json()
     assert [i["number"] for i in lst["issues"]] == [48, 47] and lst["labels"] == ["bug", "enhancement"]
     assert all(i["unseen"] for i in lst["issues"])
     assert [i["number"] for i in chef.get("/api/v1/github/issues?label=bug").json()["issues"]] == [47]
     assert [i["number"] for i in chef.get("/api/v1/github/issues?q=%2347").json()["issues"]] == [47]
     assert [i["number"] for i in chef.get("/api/v1/github/issues?q=ruhezeit").json()["issues"]] == [48]
     ov = chef.get("/api/v1/overview").json()["github"]
-    assert ov["open"] == 2 and ov["unseen"] == 2 and ov["repos"][0]["full_name"] == "rinkelzz/zeiterfassung"
+    assert ov["open"] == 2 and ov["open_prs"] == 1 and ov["unseen"] == 3 and ov["repos"][0]["full_name"] == "rinkelzz/zeiterfassung"
 
     iid = lst["issues"][0]["id"]
     d = chef.get(f"/api/v1/github/issues/{iid}").json()
     assert d["body"] == "Text 48" and d["comment_list"][0]["body"] == "Bitte prüfen" and d["can_push"]
-    assert chef.get("/api/v1/overview").json()["github"]["unseen"] == 1   # angesehen
+    assert chef.get("/api/v1/overview").json()["github"]["unseen"] == 2   # angesehen
 
     d = chef.post(f"/api/v1/github/issues/{iid}/comment", json={"body": "Danke Ralf!"}).json()
     assert ("POST", "/repos/rinkelzz/zeiterfassung/issues/48/comments", {"body": "Danke Ralf!"}) == gh.calls[-3][:3]
@@ -159,7 +189,7 @@ def test_abgleich_und_aktionen(chef, gh):
     assert d["state"] == "closed"
     patch = [c for c in gh.calls if c[0] == "PATCH"][-1]
     assert patch[2] == {"state": "closed", "state_reason": "not_planned"}
-    assert [i["number"] for i in chef.get("/api/v1/github/issues").json()["issues"]] == [47]
+    assert [i["number"] for i in chef.get("/api/v1/github/issues?kind=issue").json()["issues"]] == [47]
     assert [i["number"] for i in chef.get("/api/v1/github/issues?state=closed").json()["issues"]] == [48]
     d = chef.post(f"/api/v1/github/issues/{iid}/state", json={"state": "open"}).json()
     assert d["state"] == "open"
@@ -228,3 +258,88 @@ def test_zeitplan_sync_due(chef, gh):
 def test_zeitformat_vergleichbar():
     assert github._ts("2026-11-20T10:00:00Z") == "2026-11-20T10:00:00+00:00"
     assert github._ts(None) is None
+
+
+def test_actions_laeufe_und_starten(chef, gh):
+    acc = setup_token(chef)
+    zeit = next(r for r in acc["repos"] if r["full_name"] == "rinkelzz/zeiterfassung")
+    chef.put("/api/v1/github/repos/selection", json={"selected": [zeit["id"]]})
+    chef.post("/api/v1/github/sync")
+    a = chef.get("/api/v1/github/actions").json()
+    repo = a["repos"][0]
+    assert [w["name"] for w in repo["workflows"]] == ["Release", "Tests"]
+    tests_wf = next(w for w in repo["workflows"] if w["name"] == "Tests")
+    assert tests_wf["last_run"]["conclusion"] == "failure" and tests_wf["last_run"]["run_number"] == 7
+    assert [f["name"] for f in a["failing"]] == ["Tests"]                       # nur der neueste Lauf zählt
+    ov = chef.get("/api/v1/overview").json()["github"]
+    assert len(ov["failing"]) == 1 and ov["running"] == 0
+    # Release starten (workflow_dispatch) auf dem Standard-Branch
+    r = chef.post(f"/api/v1/github/actions/{zeit['id']}/workflows/12/dispatch", json={})
+    assert r.status_code == 200 and "Release" in r.json()["message"]
+    assert gh.calls[-1][:3] == ("POST", "/repos/rinkelzz/zeiterfassung/actions/workflows/12/dispatches", {"ref": "main"})
+    # Workflow ohne workflow_dispatch → verständliche Meldung
+    r = chef.post(f"/api/v1/github/actions/{zeit['id']}/workflows/11/dispatch", json={})
+    assert r.status_code == 400 and "workflow_dispatch" in r.json()["detail"]
+    assert chef.post(f"/api/v1/github/actions/{zeit['id']}/workflows/12/dispatch", json={"ref": "../x"}).status_code == 400
+    assert chef.post(f"/api/v1/github/actions/{zeit['id']}/workflows/99/dispatch", json={}).status_code == 400
+    # nach dem Lauf: wieder grün
+    gh.runs["workflow_runs"].insert(0, dict(gh.runs["workflow_runs"][0], id=902, run_number=8, conclusion="success",
+                                            created_at="2026-11-22T11:00:00Z"))
+    a = chef.post(f"/api/v1/github/actions/{zeit['id']}/refresh").json()
+    assert a["failing"] == []
+    assert "Workflow gestartet" in [x["label"] for x in chef.get("/api/v1/audit?category=github").json()["entries"]]
+
+
+def test_actions_ohne_recht_stoert_issues_nicht(chef, gh):
+    acc = setup_token(chef)
+    chef.put("/api/v1/github/repos/selection", json={"selected": [r["id"] for r in acc["repos"]]})
+    gh.actions_forbidden = True
+    r = chef.post("/api/v1/github/sync").json()
+    assert r["errors"] == [] and r["changed"] == 3
+    repo = next(x for x in chef.get("/api/v1/github/actions").json()["repos"] if x["full_name"] == "rinkelzz/zeiterfassung")
+    assert "Actions: Read" in repo["actions_error"] and repo["workflows"] == []
+
+
+def test_actions_nur_eigene(chef, gh):
+    acc = setup_token(chef)
+    rid = acc["repos"][0]["id"]
+    chef.post("/api/v1/users", json={"username": "anna", "display_name": "Anna", "password": "geheim123"})
+    with TestClient(app) as anna:
+        anna.post("/api/v1/auth/login", json={"username": "anna", "password": "geheim123"})
+        assert anna.post(f"/api/v1/github/actions/{rid}/workflows/12/dispatch", json={}).status_code == 400
+        assert anna.post(f"/api/v1/github/actions/{rid}/refresh").status_code == 400
+        assert anna.get("/api/v1/github/actions").json()["repos"] == []
+
+
+def test_textbausteine(chef):
+    assert chef.get("/api/v1/github/snippets").json() == []
+    s = chef.post("/api/v1/github/snippets", json={"title": "Danke", "body": "Danke {autor} für #{nummer}!"}).json()
+    assert chef.put(f"/api/v1/github/snippets/{s['id']}", json={"title": "Danke!", "body": "x"}).json()["title"] == "Danke!"
+    assert chef.post("/api/v1/github/snippets", json={"title": "", "body": "x"}).status_code == 422
+    chef.post("/api/v1/users", json={"username": "anna", "display_name": "Anna", "password": "geheim123"})
+    with TestClient(app) as anna:
+        anna.post("/api/v1/auth/login", json={"username": "anna", "password": "geheim123"})
+        assert anna.get("/api/v1/github/snippets").json() == []
+        assert anna.delete(f"/api/v1/github/snippets/{s['id']}").status_code == 404
+    assert chef.delete(f"/api/v1/github/snippets/{s['id']}").json() == {"ok": True}
+
+
+def test_suche_ueber_alles(chef, gh):
+    from app import ntfy
+    acc = setup_token(chef)
+    chef.put("/api/v1/github/repos/selection", json={"selected": [r["id"] for r in acc["repos"]]})
+    chef.post("/api/v1/github/sync")
+    t = chef.post("/api/v1/ntfy/topics", json={"topic": "suche-test-1234567890"}).json()
+    conn = connect()
+    try:
+        ntfy.store_event(conn, t["id"], {"event": "message", "id": "a", "time": 1, "title": "Export fertig", "message": "ok"})
+    finally:
+        conn.close()
+    r = chef.get("/api/v1/search?q=export").json()
+    assert [m["title"] for m in r["messages"]] == ["Export fertig"] and [i["number"] for i in r["issues"]] == [47]
+    assert [i["number"] for i in chef.get("/api/v1/search?q=%2348").json()["issues"]] == [48]
+    assert chef.get("/api/v1/search?q=x").status_code == 422
+    chef.post("/api/v1/users", json={"username": "anna", "display_name": "Anna", "password": "geheim123"})
+    with TestClient(app) as anna:
+        anna.post("/api/v1/auth/login", json={"username": "anna", "password": "geheim123"})
+        assert anna.get("/api/v1/search?q=export").json() == {"messages": [], "issues": []}
