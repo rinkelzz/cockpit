@@ -1,0 +1,78 @@
+
+# --- start-stop-status: wird von DSM beim Starten/Stoppen/Statusabfrage aufgerufen
+
+is_running() {
+    [ -f "${PIDFILE}" ] && kill -0 "$(cat "${PIDFILE}")" 2>/dev/null
+}
+
+start_daemon() {
+    is_running && return 0
+    set -- $(find_python)
+    PY="$1"; TAG="$2"
+    if [ -z "$PY" ]; then
+        log "FEHLER: kein passendes Python gefunden (3.8 bis 3.13 mit sqlite3 und ssl)"
+        return 1
+    fi
+    [ -f "${CONFIG}" ] && . "${CONFIG}"
+    export CKP_DATA_DIR="${PKGVAR}"
+    export CKP_PORT="${CKP_PORT:-8830}"
+    export CKP_HOST="${CKP_HOST:-0.0.0.0}"
+    export CKP_PUBLIC_URL CKP_ROOT_PATH CKP_COOKIE_SECURE CKP_TIMEZONE
+    export CKP_UI_DIR="${PKGDEST}/ui"
+    export CKP_CONFIG_FILE="${CONFIG}"
+    PYTHONPATH="$(lib_path "$PY" "$TAG")"
+    if [ -z "$PYTHONPATH" ]; then
+        log "FEHLER: keine Bibliotheken für ${TAG} auf $(cpu_name "$PY") im Paket"
+        return 1
+    fi
+    export PYTHONPATH
+    export PYTHONDONTWRITEBYTECODE=1
+    # Für ui/app.cgi (DSM-Fenster): welches Python die Weiterleitung nutzen soll
+    echo "${PY}" > "${PKGDEST}/.python" 2>/dev/null && chmod 644 "${PKGDEST}/.python" 2>/dev/null
+    # Port belegt (z. B. alte Installation mit 8790, den Foto-Globus nutzt)? Dann auf einen freien Port ausweichen,
+    # statt nicht zu starten. Das DSM-Fenster liest den Port aus config.env und funktioniert weiter.
+    if ! port_is_free "$PY" "${CKP_PORT}"; then
+        WHO=$(port_owner "${CKP_PORT}")
+        NEW=$(next_free_port "$PY" 8830)
+        if [ -z "$NEW" ]; then
+            log "FEHLER: Port ${CKP_PORT} ist belegt${WHO:+ (von: ${WHO})} und kein freier Port ab 8830 gefunden."
+            return 1
+        fi
+        log "Port ${CKP_PORT} ist belegt${WHO:+ (von: ${WHO})} – weiche auf Port ${NEW} aus (gespeichert in ${CONFIG})."
+        set_config_port "$NEW"
+        echo "${CKP_PORT} ${NEW}" > "${PKGVAR}/port_changed" 2>/dev/null
+        CKP_PORT="$NEW"
+        export CKP_PORT
+    fi
+    log "Starte mit ${PY} (${TAG}, $(cpu_name "$PY")) auf Port ${CKP_PORT}"
+    cd "${PKGDEST}" || return 1
+    nohup "${PY}" -m app.main >> "${LOGFILE}" 2>&1 &
+    echo $! > "${PIDFILE}"
+    # kurz warten, ob der Prozess stehen bleibt
+    i=0
+    while [ $i -lt 10 ]; do
+        sleep 1
+        is_running || { log "Prozess ist direkt beendet – siehe Meldungen oben"; return 1; }
+        i=$((i + 1))
+        [ $i -ge 2 ] && return 0
+    done
+}
+
+stop_daemon() {
+    if is_running; then
+        kill "$(cat "${PIDFILE}")" 2>/dev/null
+        i=0
+        while is_running && [ $i -lt 15 ]; do sleep 1; i=$((i + 1)); done
+        is_running && kill -9 "$(cat "${PIDFILE}")" 2>/dev/null
+        log "Gestoppt"
+    fi
+    rm -f "${PIDFILE}"
+}
+
+case "$1" in
+    start)  start_daemon; exit $? ;;
+    stop)   stop_daemon; exit 0 ;;
+    status) is_running && exit 0 || exit 3 ;;
+    log)    echo "${LOGFILE}"; exit 0 ;;
+    *)      exit 1 ;;
+esac
