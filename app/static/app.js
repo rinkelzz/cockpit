@@ -252,6 +252,8 @@ function fillSettings() {
   $("smtpFrom").value = s.smtp_from || ""; $("smtpFromName").value = s.smtp_from_name || "";
   if (!$("mailTestTo").value) $("mailTestTo").value = state.me.email || "";
   $("portVal").value = s.port;
+  $("lanAccess").checked = !!s.lan_access;
+  $("lanWarn").classList.toggle("hidden", !s.lan_access);
   $("setKeepDays").value = s.ntfy_keep_days;
   applyBranding(state.branding);
 }
@@ -551,6 +553,19 @@ $("setBtn").onclick = saveSettings;
 $("mailSave").onclick = saveMail;
 $("mailTest").onclick = testMail;
 $("portSave").onclick = savePort;
+$("lanAccess").onchange = async () => {
+  const lan = $("lanAccess").checked;
+  $("lanErr").textContent = "";
+  const msg = lan ? "Direkten Zugriff im Netzwerk (http://NAS:Port, unverschlüsselt) einschalten?"
+                  : "Direkten Zugriff im Netzwerk ausschalten?\n\nDanach geht es nur noch über das DSM-Fenster und den Reverse Proxy von DSM (https). Wer die App über http://NAS:Port aufruft, kommt nicht mehr hinein.";
+  if (!confirm(msg + "\n\nDie App startet dafür neu (wenige Sekunden).")) { $("lanAccess").checked = !lan; return; }
+  $("lanAccess").disabled = true;
+  try {
+    await api("settings/lan", { method: "POST", body: { lan } });
+    $("lanErr").innerHTML = '<span class="ok">Gespeichert – Neustart läuft …</span>';
+    setTimeout(() => location.reload(), 5000);
+  } catch (e) { $("lanErr").textContent = e.message; $("lanAccess").checked = !lan; $("lanAccess").disabled = false; }
+};
 $("bkSave").onclick = saveBackups;
 $("bkNow").onclick = backupNow;
 $("updCheck").onclick = checkUpdates;

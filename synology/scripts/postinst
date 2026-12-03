@@ -24,6 +24,7 @@ if [ ! -f "${CONFIG}" ]; then
         echo "# Cockpit – Einstellungen. Nach Änderungen das Paket neu starten."
         echo "# Den Port besser in der App ändern (Verwaltung → System) – dann startet sie selbst neu."
         echo "CKP_PORT=${PORT}"
+        echo "CKP_HOST=127.0.0.1   # 0.0.0.0 = auch direkt im Netzwerk erreichbar (in der App: Verwaltung → System)"
         echo "CKP_PUBLIC_URL=\"\""
         echo "CKP_ROOT_PATH=\"\""
         echo "CKP_COOKIE_SECURE=0"
