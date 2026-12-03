@@ -2,6 +2,14 @@
 
 Alle nennenswerten Änderungen an diesem Projekt. Versionen nach [Semantic Versioning](https://semver.org/lang/de/).
 
+## [0.3.1] – 2026-12-03
+
+### Neu
+- **Zentrale Paketquelle `https://paket.lapalutschi.de`** – jedes Release landet zusätzlich dort (per FTPS aus GitHub
+  Actions). Eine Quelle für alle Lapalutschi-Apps: Im Paket-Zentrum sind sie unter *Community* zu sehen und
+  lassen sich dort auch neu installieren. Der Hinweis unter *Updates* empfiehlt jetzt diese Quelle; die
+  eingebaute Paketquelle `http://127.0.0.1:8830/spk` bleibt als Variante ohne Internet erhalten.
+
 ## [0.3.0] – 2026-11-23
 
 ### Neu
@@ -65,6 +73,7 @@ Erste Version.
   und gehen nie zurück an die Oberfläche (nur verdeckte Vorschau). ntfy-Server ohne Ziele auf der NAS selbst und ohne
   Weiterleitungen. Inhalte aus ntfy und GitHub werden nur als Text angezeigt.
 
+[0.3.1]: https://github.com/rinkelzz/cockpit/releases/tag/v0.3.1
 [0.3.0]: https://github.com/rinkelzz/cockpit/releases/tag/v0.3.0
 [0.2.0]: https://github.com/rinkelzz/cockpit/releases/tag/v0.2.0
 [0.1.0]: https://github.com/rinkelzz/cockpit/releases/tag/v0.1.0
