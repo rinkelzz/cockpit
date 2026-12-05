@@ -2,6 +2,16 @@
 
 Alle nennenswerten Änderungen an diesem Projekt. Versionen nach [Semantic Versioning](https://semver.org/lang/de/).
 
+## [0.5.0] – 2026-12-05
+
+### Neu
+- **🐞 Problem melden**: öffnet ein GitHub-Issue, in dem App-, DSM- und Python-Version sowie das Design schon
+  eingetragen sind. Neue Issue-Vorlagen „Fehler melden“ und „Idee oder Wunsch“ mit Hinweis, keine persönlichen
+  Daten einzutragen; Kunden werden aufs Support-Portal verwiesen.
+
+### Behoben
+- `opentelemetry-api` 1.46 (kommt mit neuem FastAPI) brach jede Anfrage – wird über `constraints.txt` ausgeschlossen.
+
 ## [0.4.0] – 2026-12-03
 
 ### Neu
@@ -88,6 +98,7 @@ Erste Version.
   und gehen nie zurück an die Oberfläche (nur verdeckte Vorschau). ntfy-Server ohne Ziele auf der NAS selbst und ohne
   Weiterleitungen. Inhalte aus ntfy und GitHub werden nur als Text angezeigt.
 
+[0.5.0]: https://github.com/rinkelzz/cockpit/releases/tag/v0.5.0
 [0.4.0]: https://github.com/rinkelzz/cockpit/releases/tag/v0.4.0
 [0.3.1]: https://github.com/rinkelzz/cockpit/releases/tag/v0.3.1
 [0.3.0]: https://github.com/rinkelzz/cockpit/releases/tag/v0.3.0
