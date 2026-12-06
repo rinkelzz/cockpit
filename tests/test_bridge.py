@@ -181,7 +181,7 @@ def test_sammelmeldung_und_wiederholen(chef, gh, pushes):
 
 
 def test_testmeldung(chef, pushes):
-    assert chef.post("/api/v1/github/bridge/test").status_code == 502          # noch kein Topic
+    assert chef.post("/api/v1/github/bridge/test").status_code == 400          # noch kein Topic
     setup_bridge(chef)
     r = chef.post("/api/v1/github/bridge/test")
     assert r.status_code == 200 and pushes["list"][0]["title"] == "🐙 Cockpit: GitHub-Meldungen"

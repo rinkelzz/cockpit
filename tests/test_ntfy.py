@@ -147,7 +147,7 @@ def test_basic_auth_und_fehler(chef, monkeypatch):
         raise WebError("HTTP 403: forbidden", 403)
     monkeypatch.setattr(ntfy, "open_url", boom)
     r = chef.post(f"/api/v1/ntfy/topics/{t['id']}/poll")
-    assert r.status_code == 502 and "403" in r.json()["detail"]
+    assert r.status_code == 400 and "403" in r.json()["detail"]
     assert chef.get("/api/v1/ntfy/topics").json()[0]["status"].startswith("Fehler")
 
 

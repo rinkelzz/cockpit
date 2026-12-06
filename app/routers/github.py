@@ -459,7 +459,7 @@ def bridge_test(user=Depends(current_user), conn: sqlite3.Connection = Depends(g
     try:
         bridge.send_test(conn, user["id"])
     except WebError as e:
-        raise HTTPException(502, f"Senden fehlgeschlagen: {e}")
+        raise HTTPException(400, f"Senden fehlgeschlagen: {e}")
     return {"ok": True, "message": "Testmeldung gesendet – sie sollte gleich auf dem Handy erscheinen."}
 
 

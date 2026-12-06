@@ -2,6 +2,13 @@
 
 Alle nennenswerten Änderungen an diesem Projekt. Versionen nach [Semantic Versioning](https://semver.org/lang/de/).
 
+## [0.5.1] – 2026-12-06
+
+### Behoben
+- Fehlermeldungen beim Versand (z. B. Testmail, ntfy, GitHub) kamen nur als „Fehler 502“ an: der Webserver von DSM ersetzt
+  5xx-Antworten durch eine eigene Seite. Solche Fehler kommen jetzt als 400 mit dem echten Grund
+  (z. B. „Anmeldung am Mailserver fehlgeschlagen“).
+
 ## [0.5.0] – 2026-12-05
 
 ### Neu
@@ -98,6 +105,7 @@ Erste Version.
   und gehen nie zurück an die Oberfläche (nur verdeckte Vorschau). ntfy-Server ohne Ziele auf der NAS selbst und ohne
   Weiterleitungen. Inhalte aus ntfy und GitHub werden nur als Text angezeigt.
 
+[0.5.1]: https://github.com/rinkelzz/cockpit/releases/tag/v0.5.1
 [0.5.0]: https://github.com/rinkelzz/cockpit/releases/tag/v0.5.0
 [0.4.0]: https://github.com/rinkelzz/cockpit/releases/tag/v0.4.0
 [0.3.1]: https://github.com/rinkelzz/cockpit/releases/tag/v0.3.1

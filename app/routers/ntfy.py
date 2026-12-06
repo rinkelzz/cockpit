@@ -134,7 +134,7 @@ def test_topic(topic_id: int, user=Depends(current_user), conn: sqlite3.Connecti
     try:
         ntfy.send_test(conn, topic_id, user["display_name"])
     except WebError as e:
-        raise HTTPException(502, f"Senden fehlgeschlagen: {e}")
+        raise HTTPException(400, f"Senden fehlgeschlagen: {e}")
     audit(conn, user["id"], "ntfy_test", f"topic:{topic_id}")
     return {"ok": True, "message": "Testnachricht gesendet – sie sollte gleich hier und auf dem Handy erscheinen."}
 
@@ -156,7 +156,7 @@ def poll_topic(topic_id: int, user=Depends(current_user), conn: sqlite3.Connecti
         new = ntfy.poll(conn, topic_id)
     except WebError as e:
         ntfy.set_status(conn, topic_id, f"Fehler: {e}")
-        raise HTTPException(502, f"Abrufen fehlgeschlagen: {e}")
+        raise HTTPException(400, f"Abrufen fehlgeschlagen: {e}")
     return {"new": new}
 
 
